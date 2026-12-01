@@ -225,3 +225,6 @@ exp_outputs/*
 PFNs/graphics/*
 PFNs/notebooks/PFNs/graphics/*
 PFNs/notebooks/hidden_state_cache/*
+
+# Workbench outputs
+workbench/results/
