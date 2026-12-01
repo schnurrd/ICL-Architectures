@@ -80,7 +80,25 @@ def _log_to_wandb(
     if args.method == "local_cells":
         config.update({"cell_size": args.cell_size, "n_grids": args.n_grids, "alpha": args.alpha})
     elif args.method == "oracle_state":
-        config.update(ORACLE_STATE_CONFIG)
+        config.update({**ORACLE_STATE_CONFIG, "warm_start_online_inv": args.warm_start_online_inv, "t0": args.t0})
+    elif args.method == "online_inv":
+        config.update({"t0": args.t0})
+    elif args.method == "oracle_beta":
+        config.update({
+            "beta_schedule_ckpt": str(args.beta_schedule_ckpt) if args.beta_schedule_ckpt else None,
+            "beta_t_start": args.beta_t_start,
+            "beta_tau": args.beta_tau,
+            "beta_alpha": args.beta_alpha,
+        })
+    elif args.method == "rls":
+        config.update({
+            "rls_lam": args.rls_lam,
+            "rls_gamma": args.rls_gamma,
+            "rls_norm_lam": args.rls_norm_lam,
+            "rls_test_beta": args.rls_test_beta,
+            "rls_weight_mode": args.rls_weight_mode,
+            "rls_chunk_size": args.rls_chunk_size,
+        })
 
     run = wandb.init(project=args.wandb_project, entity=args.wandb_entity, name=label, config=config)
     try:
@@ -102,7 +120,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--checkpoint", type=str, required=True, help="Path to checkpoint.pt or its directory.")
-    p.add_argument("--method", choices=("baseline", "local_cells", "oracle_state"), default="baseline")
+    p.add_argument(
+        "--method",
+        choices=("baseline", "local_cells", "oracle_state", "online_inv", "oracle_beta", "rls"),
+        default="baseline",
+    )
     p.add_argument("--name", type=str, default=None, help="Model label stored in CSV and W&B.")
     p.add_argument("--benchmark", type=str, default="tabarena_full", help="Upstream PFNs benchmark name.")
     p.add_argument("--dataset-ids", type=int, nargs="+", default=None, help="Explicit OpenML dataset IDs.")
@@ -110,9 +132,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-samples", type=int, nargs="+", default=[1_000_000], help="One or more table row caps (multiple values log scaling curves).")
     p.add_argument("--n-splits", type=int, default=5)
     p.add_argument("--n-ensemble", type=int, default=10)
+    # local_cells options
     p.add_argument("--cell-size", type=int, default=2048, help="Target k-means cell size (local_cells).")
     p.add_argument("--n-grids", type=int, default=4, help="Number of shifted k-means grids (local_cells).")
     p.add_argument("--alpha", type=float, default=0.7, help="Blend weight on local_cells prediction.")
+    # online_inv / oracle_state warm-start options
+    p.add_argument("--t0", type=int, default=256, help="Scale t0 for online_inv (and oracle_state warm-start).")
+    p.add_argument(
+        "--warm-start-online-inv",
+        action="store_true",
+        help="Initialize oracle_state from online_inverse(t0) hidden state instead of unattenuated baseline.",
+    )
+    # oracle_beta options
+    p.add_argument("--beta-schedule-ckpt", type=Path, default=None, help="Trained OracleBetaSchedule checkpoint (best_schedule.pt).")
+    p.add_argument("--beta-t-start", type=int, default=0, help="Decay start position for parametric oracle_beta (if no ckpt).")
+    p.add_argument("--beta-tau", type=float, default=256.0, help="Uniform tau for parametric oracle_beta (if no ckpt).")
+    p.add_argument("--beta-alpha", type=float, default=0.55, help="Uniform alpha for parametric oracle_beta (if no ckpt).")
+    # rls options
+    p.add_argument("--rls-lam", type=float, default=2.0, help="Initial ridge penalty lambda (rls).")
+    p.add_argument("--rls-gamma", type=float, default=0.01, help="Floored ridge fraction gamma (rls).")
+    p.add_argument("--rls-norm-lam", action="store_true", help="Scale initial lambda by per-head mean write weight (rls).")
+    p.add_argument("--rls-test-beta", choices=("zero", "orig"), default="orig", help="Query-row write weight mode (rls).")
+    p.add_argument("--rls-weight-mode", choices=("linear", "odds"), default="linear", help="Per-row RLS weight mapping.")
+    p.add_argument("--rls-chunk-size", type=int, default=256, help="Chunk size for block Cholesky updates (rls).")
+    # output & logging
     p.add_argument("--results-csv", type=Path, default=DEFAULT_RESULTS_CSV)
     p.add_argument("--overwrite", action="store_true", help="Replace existing rows with matching keys.")
     p.add_argument("--wandb-project", type=str, default=None, help="Optional W&B project for remote logging (disabled if omitted).")
@@ -160,10 +203,41 @@ def main(argv: list[str] | None = None) -> None:
             alpha=args.alpha,
             seed=args.seed,
         )
+    elif args.method == "online_inv":
+        from workbench.oracle_beta import configure_online_inverse
+
+        configure_online_inverse(clf.model, t0=args.t0)
+    elif args.method == "oracle_beta":
+        from workbench.oracle_beta import build_oracle_beta_model
+
+        clf.model = build_oracle_beta_model(
+            clf.model,
+            schedule_ckpt=args.beta_schedule_ckpt,
+            t_start=args.beta_t_start,
+            tau=args.beta_tau,
+            alpha=args.beta_alpha,
+        )
+    elif args.method == "rls":
+        from workbench.rls_deltanet import RLSDeltaNetModelWrapper
+
+        clf.model = RLSDeltaNetModelWrapper(
+            clf.model,
+            lam=args.rls_lam,
+            gamma=args.rls_gamma,
+            norm_lam=args.rls_norm_lam,
+            test_beta=args.rls_test_beta,
+            chunk_size=args.rls_chunk_size,
+            weight_mode=args.rls_weight_mode,
+        )
     elif args.method == "oracle_state":
         from pfns.experiments.model_benchmarks.oracle_hidden_state_baseline import (
             build_oracle_hidden_state_baseline,
         )
+
+        if args.warm_start_online_inv:
+            from workbench.oracle_beta import configure_online_inverse
+
+            configure_online_inverse(clf.model, t0=args.t0)
 
         clf.model = build_oracle_hidden_state_baseline(
             base_model=clf.model,
