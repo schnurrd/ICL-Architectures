@@ -76,6 +76,8 @@ python PFNs/pfns/run_evaluation_cli.py \
 
 This `--model_path` matches the transformer training example above when run with `--no-wandb`. If wandb is enabled, replace `default` with the wandb run ID printed by the training command.
 
+With `--wandb_run_id`, evaluation uses a separate cache per run by default. A local checkpoint is kept only if it belongs to that run and is not older than the W&B artifact.
+
 Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`, `tabarena_full`, `tabarena_medium` and `tabarena_largest_5`. A lower `--batch_size_inference` reduces GPU memory use without changing the results. Run the script with `--help` for all options.
 
 ## Reproducing the paper
