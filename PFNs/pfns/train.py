@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import importlib
 import math
-
 import os
+import tempfile
 import time
 import typing as tp
 from contextlib import nullcontext
@@ -246,6 +246,10 @@ def train(
             f"Checkpoint file {c.train_state_dict_load_path} not found or load/save paths are identical and file doesn't exist. Starting from scratch."
         )
 
+    if isinstance(data_loader, data_loading.StandardDataLoader):
+        data_loader.epoch_count = start_epoch - 1
+        test_data_loader.worker_seed_offset = 2**31
+
     # set this before DDP
     data_loader.model = model
     test_data_loader.model = model
@@ -293,9 +297,8 @@ def train(
                 )
 
             except Exception as e:
-                print("Invalid epoch encountered, skipping...")
-                print(e)
-                raise  # Re-raises the original exception with trace
+                e.add_note(f"Training failed during epoch {epoch}.")
+                raise
             if c.validation_period is not None and (
                 (epoch % c.validation_period == 0)
                 or (epoch == c.epochs)
@@ -701,9 +704,8 @@ def train_or_evaluate_epoch(
                 )
 
             except Exception as e:
-                print("Invalid step encountered, skipping...")
-                print(e)
-                raise (e)
+                e.add_note(f"Failed at epoch {epoch}, batch {batch_index}.")
+                raise
 
         mean_loss = metrics.total_loss / (batch_index + 1)
         mean_infinite_steps = (
@@ -831,17 +833,19 @@ def save_checkpoint(
         else model
     )
     print(f"Saving checkpoint to {train_state_dict_save_path} (epoch {epoch})")
-    try:
-        # Save model state dict, optimizer state dict, and current epoch
-        checkpoint = {
-            "model_state_dict": save_model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "epoch": epoch,
-            "config": config.to_dict(),
-        }
-        if save_function is None:
-            os.makedirs(os.path.dirname(train_state_dict_save_path), exist_ok=True)
-            save_function = torch.save
+    checkpoint = {
+        "model_state_dict": save_model.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "epoch": epoch,
+        "config": config.to_dict(),
+    }
+    if save_function is not None:
         save_function(checkpoint, train_state_dict_save_path)
-    except Exception as e:
-        print(f"Error saving checkpoint: {e}")
+        return
+
+    directory = os.path.dirname(train_state_dict_save_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory) as tmp_dir:
+        tmp_path = os.path.join(tmp_dir, "checkpoint.pt")
+        torch.save(checkpoint, tmp_path)
+        os.replace(tmp_path, train_state_dict_save_path)

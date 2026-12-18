@@ -24,6 +24,7 @@ BASE_EXPERIMENT = {
     "n_ensemble_configurations": 10,
     "preprocess_transforms": ["none", "power"],
     "sample_order_permutation": True,
+    "random_state": 42,
 }
 
 
@@ -105,6 +106,20 @@ def test_find_arm_bundles_prefers_the_newest_bundle(output_root):
 
     assert arms["baseline"].bundle_dir.name == "run_baseline_rerun"
     assert arms["baseline"].results["roc_auc"].tolist() == [0.99, 0.99]
+
+
+def test_find_arm_bundles_skips_bundles_without_seed(output_root):
+    """Bundles from before the seed was recorded may come from an older checkpoint."""
+    legacy = {k: v for k, v in BASE_EXPERIMENT.items() if k != "random_state"}
+    bundle = write_bundle(
+        output_root, "run_baseline_legacy", make_results("baseline", datasets={"big": (100, [0.5, 0.5])}), legacy
+    )
+    for path in bundle.rglob("*"):
+        path.touch()
+
+    arms = find_arm_bundles(["baseline"], output_root=output_root)
+
+    assert arms["baseline"].bundle_dir.name == "run_baseline"
 
 
 def test_find_arm_bundles_reports_only_what_exists(output_root):

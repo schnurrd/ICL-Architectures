@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import numpy as np
-from sklearn.calibration import calibration_curve
 
 
 def expected_calibration_error(

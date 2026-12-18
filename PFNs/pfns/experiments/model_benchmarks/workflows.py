@@ -47,6 +47,7 @@ def build_real_world_run_metadata(
         "max_features": experiment["max_features"],
         "max_classes": experiment["max_classes"],
         "n_splits": experiment["n_splits"],
+        "random_state": experiment.get("random_state", 42),
         "device": device,
         "batch_size_inference": experiment["batch_size_inference"],
         "n_ensemble_configurations": experiment["n_ensemble_configurations"],
@@ -320,10 +321,11 @@ def load_cached_real_world_results_for_preset(
     model_names: Iterable[str],
     device: str,
     output_root: str | Path,
+    random_state: int = 42,
 ) -> tuple[pd.DataFrame, list[str]]:
     """Load compatible cached real-world results for one preset and model list."""
     preset = get_real_world_preset(preset_name)
-    experiment = preset["experiment"]
+    experiment = {**preset["experiment"], "random_state": random_state}
     expected_metadata = build_real_world_run_metadata(
         experiment=experiment,
         device=device,

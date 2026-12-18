@@ -165,6 +165,8 @@ def parse_config_arg(pair: str) -> tuple[str, object]:
     value = value.strip()
     if value == "":
         return key, ""
+    if value.lower() in {"true", "false"}:
+        return key, value.lower() == "true"
     try:
         return key, literal_eval(value)
     except (ValueError, SyntaxError):
@@ -341,7 +343,10 @@ def main():
             )
         run_id = normalized_run_path.rstrip("/").split("/")[-1]
 
-        checkpoint_path = download_model_from_wandb(normalized_run_path)
+        checkpoint_path = download_model_from_wandb(
+            normalized_run_path,
+            destination_path=os.path.join(args.checkpoint_save_load_prefix, run_id, "checkpoint.pt"),
+        )
         
         config = pfns.train.load_config(checkpoint_path)
         # overwrite save/load path to local path to avoid backwards compatibility issues
@@ -386,7 +391,7 @@ def main():
         else:
             run_id = "default"
             print(f"No wandb enabled - using fixed ID: {run_id} (will auto-resume from same path)")
-            print(f"Consider enabling wandb or using unique --checkpoint-save-load-suffix to avoid overwriting checkpoints.")
+            print("Consider enabling wandb or using unique --checkpoint-save-load-suffix to avoid overwriting checkpoints.")
         
         path = _build_checkpoint_path(
             args.checkpoint_save_load_prefix, args.config_file, args.config_index,
@@ -415,7 +420,7 @@ def main():
         and not _is_associative_recall_config(config)
     )
     
-    print(f"Starting / Continuing training:")
+    print("Starting / Continuing training:")
     print(f"  Epochs: {config.epochs} epochs")
     print(f"  Steps / epoch: {config.steps_per_epoch}")
     print(f"  Test steps / epoch: {config.test_steps_per_epoch}")

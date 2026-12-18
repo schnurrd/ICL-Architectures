@@ -3,13 +3,14 @@
 Evaluate trained TabPFN-style models on OpenML benchmarks.
 
 Usage:
-    python run_evaluation.py --model_path <path> --benchmark opencc
+    python PFNs/pfns/run_evaluation_cli.py --model_path <path> --benchmark opencc
 """
 
 import argparse
 from typing import Any
 
 from pfns.scripts.tabpfn_interface import TabPFNClassifier
+from pfns.run_logger import configured_checkpoint_path
 from pfns.evaluation.baselines import get_baselines
 from pfns.evaluation.evaluate import evaluate_on_openml
 from pfns.experiments.model_benchmarks.real_world_benchmarks import (
@@ -19,6 +20,8 @@ from pfns.experiments.model_benchmarks.real_world_benchmarks import (
 from pfns.experiments.model_benchmarks.oracle_hidden_state_baseline import build_oracle_hidden_state_baseline
 from pfns.experiments.model_benchmarks.plotting import resolve_display_name_map
 from pfns.utils import get_default_device
+
+
 SUMMARY_METRIC_DEFAULTS: dict[str, dict[str, Any]] = {
     "accuracy": {"label": "Accuracy", "direction": "up", "precision": 4, "show_std": True},
     "roc_auc": {"label": "ROC-AUC", "direction": "up", "precision": 4, "show_std": True},
@@ -28,6 +31,8 @@ SUMMARY_METRIC_DEFAULTS: dict[str, dict[str, Any]] = {
     "predict_time": {"label": "Pred (s)", "direction": "down", "precision": 2, "show_std": False},
 }
 TIMING_METRICS = {"fit_time", "predict_time"}
+
+
 def _resolve_summary_metrics(
     metric_specs: list[str | dict[str, Any]] | tuple[str | dict[str, Any], ...] | None,
 ) -> list[dict[str, Any]]:
@@ -122,10 +127,11 @@ def run_evaluation(
 
     TabPFNClassifier.models_in_memory.clear()
     try:
+        checkpoint = configured_checkpoint_path(model_config)
         tabpfn = TabPFNClassifier(
-            base_path=str(model_config.get("base_path") or "."),
+            base_path=checkpoint.parent if checkpoint else None,
             device=device,
-            model_string=str(model_config.get("checkpoint_name") or "checkpoint.pt"),
+            model_string=checkpoint.name if checkpoint else "checkpoint.pt",
             wandb_run_id=model_config.get("wandb_run_id"),
             autocast_dtype=model_config.get("eval_autocast_dtype"),
             high_cardinality_categorical_threshold=model_config.get(
@@ -226,7 +232,9 @@ def run_real_world_model_from_config(
         "model_config": model_config,
         "device": device,
         "n_jobs": int(model_config.get("n_jobs", baseline_n_jobs)),
-        "random_state": int(model_config.get("random_state", random_state)),
+        "random_state": int(
+            experiment.get("random_state", model_config.get("random_state", random_state))
+        ),
         "verbose": verbose,
         **exp,
     }
@@ -371,6 +379,7 @@ def compute_per_dataset_stats(results):
     per_dataset = per_dataset.reset_index()
     return per_dataset
 
+
 def summarize_results(results):
     if results.empty:
         return None
@@ -391,11 +400,13 @@ def summarize_results(results):
         }
     ).round(4)
     return summary.sort_values("accuracy_mean", ascending=False)
+
+
 def main():
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("--model_path", type=str, default=None, help="Trained model checkpoint directory. Provide this or --wandb_run_id")
     parser.add_argument("--checkpoint_name", type=str, default="checkpoint.pt", help="Checkpoint file within --model_path")
-    parser.add_argument("--wandb_run_id", type=str, default=None, help="wandb run path or ID to download and evaluate instead of a local checkpoint")
+    parser.add_argument("--wandb_run_id", type=str, default=None, help="W&B run path or ID. Downloads its latest checkpoint unless a local one of that run is at least as new.")
     parser.add_argument("--device", type=str, default=None, help="Device, e.g. 'cuda:0' or 'cpu'; auto-detected if not set")
     parser.add_argument("--benchmark", type=str, default="opencc", choices=BENCHMARK_CHOICES, help="Benchmark suite; 'opencc' is OpenML-CC18")
     parser.add_argument("--max_samples", type=int, default=1000, help="Larger datasets are randomly subsampled to this many rows")
@@ -417,7 +428,7 @@ def main():
     results = run_evaluation(
         runner="tabpfn",
         model_config={
-            "base_path": args.model_path if args.model_path is not None else ".",
+            "base_path": args.model_path,
             "checkpoint_name": args.checkpoint_name,
             "wandb_run_id": args.wandb_run_id,
         },

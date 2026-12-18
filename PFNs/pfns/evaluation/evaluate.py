@@ -84,7 +84,7 @@ def evaluate_model(
     """Evaluate a model with cross-validation. Returns per-split metrics (no aggregation)."""
     X = np.asarray(X, dtype=np.float32)
     y = np.asarray(y, dtype=np.int64)
-    all_labels = np.unique(y)
+    all_labels, label_indices = np.unique(y, return_inverse=True)
     total_classes = int(all_labels.size)
 
     if categorical_feats is not None and hasattr(model, "categorical_feats"):
@@ -128,7 +128,7 @@ def evaluate_model(
             y_proba,
             labels=all_labels,
         )
-        ece = expected_calibration_error(y[test_idx], y_proba)
+        ece = expected_calibration_error(label_indices[test_idx], y_proba)
         
         results.append(
             {

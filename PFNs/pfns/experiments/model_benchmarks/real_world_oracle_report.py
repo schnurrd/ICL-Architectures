@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-import numpy as np
 import pandas as pd
 
 from pfns.experiments.model_benchmarks.io import (
@@ -38,6 +37,7 @@ COMPARABILITY_KEYS: tuple[str, ...] = (
     "max_features",
     "max_classes",
     "n_splits",
+    "random_state",
     "batch_size_inference",
     "n_ensemble_configurations",
     "preprocess_transforms",
@@ -119,6 +119,8 @@ def find_arm_bundles(
             **dict(bundle["metadata"]),
             **dict(bundle["bundle_metadata"].get("experiment", {})),
         }
+        if "random_state" not in experiment:
+            continue  # legacy bundle: it predates the recorded seed and the current registry run ids
         for model in wanted - set(found):
             rows = results[results["model"].astype(str) == model]
             if rows.empty:

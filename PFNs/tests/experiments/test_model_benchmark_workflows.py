@@ -3,13 +3,16 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from pfns.experiments.model_benchmarks.io import save_dataframe_bundle
 from pfns.experiments.model_benchmarks.models import (
     _apply_linear_attention_state_update_override,
 )
+from pfns.experiments.model_benchmarks.real_world_presets import get_real_world_preset
 from pfns.experiments.model_benchmarks.workflows import (
     aggregate_real_world_results_from_bundles,
     build_real_world_run_metadata,
     build_seq_len_run_metadata,
+    load_cached_real_world_results_for_preset,
     merge_seq_len_model_results,
     real_world_bundle_is_compatible,
     seq_len_bundle_is_compatible,
@@ -57,6 +60,45 @@ def test_build_real_world_run_metadata_sorts_transforms():
     metadata = build_real_world_run_metadata(experiment=experiment, device="cuda:0")
     assert metadata["preprocess_transforms"] == ["none", "power", "robust"]
     assert metadata["device"] == "cuda:0"
+
+
+def test_real_world_cache_requires_matching_split_seed():
+    experiment = get_real_world_preset("openml")["experiment"]
+    expected = build_real_world_run_metadata(experiment=experiment, device="cpu")
+    bundle = {
+        "metadata": build_real_world_run_metadata(
+            experiment={**experiment, "random_state": 7}, device="cpu"
+        ),
+        "dataframes": {"results": pd.DataFrame({"model": ["M1"]})},
+    }
+    assert not real_world_bundle_is_compatible(
+        bundle, model_name="M1", expected_metadata=expected
+    )
+    del bundle["metadata"]["random_state"]
+    assert not real_world_bundle_is_compatible(
+        bundle, model_name="M1", expected_metadata=expected
+    )
+
+
+def test_preset_tables_load_only_the_requested_seed(tmp_path):
+    experiment = get_real_world_preset("openml")["experiment"]
+    experiment["random_state"] = 7
+    results = pd.DataFrame(
+        {"model": "M1", "dataset": "example", "split": range(experiment["n_splits"])}
+    )
+    save_dataframe_bundle(
+        bundle_dir=tmp_path / "real_world" / "example_M1",
+        dataframes={"results": results, "summary": None, "per_dataset": None},
+        run_metadata=build_real_world_run_metadata(experiment=experiment, device="cpu"),
+    )
+    kwargs = dict(model_names=["M1"], device="cpu", output_root=tmp_path)
+    _, missing = load_cached_real_world_results_for_preset("openml", **kwargs)
+    assert missing == ["M1"]
+    loaded, missing = load_cached_real_world_results_for_preset(
+        "openml", random_state=7, **kwargs
+    )
+    assert not missing
+    pd.testing.assert_frame_equal(loaded, results)
 
 
 def test_seq_len_bundle_compatibility_and_extract_single_model():

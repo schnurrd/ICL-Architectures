@@ -151,7 +151,7 @@ EQUAL_PARAMS_MODELS: dict[str, dict[str, Any]] = {
     "equal_params:Transformer_Comb_ST": {
         "display_name": "Non-Causal Transformer",
         "eval_autocast_dtype": "fp16",
-        "wandb_run_id": "tabpfn_transformer/runs/nb5hz44b",
+        "wandb_run_id": "icl_arch/tabpfn_transformer/2sx0des5",
     },
     "Linear_Attention_Non_Causal": {
         "wandb_run_id": "linear_attention/runs/83hs69fa",
@@ -182,7 +182,7 @@ EQUAL_PARAMS_MODELS: dict[str, dict[str, Any]] = {
 TRANSFORMER_MASKED_MODELS: dict[str, dict[str, Any]] = {
     "masked:Transformer_Comb_ST": {
         "display_name": "Softmax Attention\nCausal",
-        "wandb_run_id": "tabpfn_transformer_masking_experiments/runs/gex7h68b",
+        "wandb_run_id": "icl_arch/tabpfn_transformer_masking_experiments/w5ywh97a",
         "eval_mode": "forward",
         "eval_autocast_dtype": "fp16",
     },
@@ -209,9 +209,8 @@ STATE_PASSING_MODELS: dict[str, dict[str, Any]] = {
 
 ORACLE_PERFORMANCE_MODELS: dict[str, dict[str, Any]] = {
     "equal_params:Transformer_Comb_ST": {
+        **EQUAL_PARAMS_MODELS["equal_params:Transformer_Comb_ST"],
         "display_name": "Softmax Attention\nNon-Causal",
-        "eval_autocast_dtype": "fp16",
-        "wandb_run_id": "tabpfn_transformer/runs/nb5hz44b",
     },
     "oracles:DeltaNet_Comb_ST": {
         "display_name": "DeltaNet",

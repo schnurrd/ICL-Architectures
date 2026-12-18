@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from pfns.run_logger import download_model_from_wandb
+from pfns.run_logger import configured_checkpoint_path, download_model_from_wandb
 from pfns.model.linear_attention import LinearAttention
 from pfns.scripts.tabpfn_interface import load_model_workflow
 from pfns.utils import get_default_device
@@ -74,9 +74,10 @@ def load_models_for_benchmark(
         checkpoint_name = model_config.get("checkpoint_name", "checkpoint.pt")
 
         if model_config.get("wandb_run_id"):
+            destination = configured_checkpoint_path(model_config)
             target_path = download_model_from_wandb(
                 model_config["wandb_run_id"],
-                destination_path=model_config.get("destination_path"),
+                destination_path=str(destination) if destination else None,
             )
             base_path = os.path.dirname(target_path)
             checkpoint_name = os.path.basename(target_path)

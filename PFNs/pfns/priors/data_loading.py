@@ -1,4 +1,3 @@
-import math
 import os
 import random
 
@@ -17,9 +16,7 @@ from torch.utils.data import DataLoader, IterableDataset
 from typing_extensions import override
 
 
-def worker_init_fn(worker_id: int, epoch: int):
-    print(f"worker_init_fn {worker_id=} {epoch=}")
-
+def worker_init_fn(worker_id: int, epoch: int, seed_offset: int = 0):
     # make sure each worker does not multi-thread
     torch.set_num_threads(1)
     os.environ["OMP_NUM_THREADS"] = "1"
@@ -30,8 +27,7 @@ def worker_init_fn(worker_id: int, epoch: int):
     else:
         rank = 0
 
-    worker_seed = worker_id
-    seed = worker_seed + rank * 100 + epoch * 10000
+    seed = (seed_offset + worker_id + rank * 100 + epoch * 10000) % (2**32)
 
     torch.manual_seed(seed)
     # No need to seed cuda in worker_init_fn if data loading is CPU-only
@@ -62,22 +58,15 @@ class _BatchedIterableDataset(IterableDataset[Batch]):
 
     @override
     def __iter__(self) -> Iterator[Batch]:
-        # Compute the sequence once per iterator creation (i.e., per worker)
-        # Extract necessary parameters from stored kwargs for clarity
         worker_info = torch.utils.data.get_worker_info()
-        if worker_info is None:  # single-process data loading, return the full iterator
-            per_worker = self.num_steps
-            worker_id = 0
-            num_workers = 1
-        else:  # multiple workers, split the work
-            per_worker = int(math.ceil(self.num_steps / float(worker_info.num_workers)))
-            worker_id = worker_info.id
-            num_workers = worker_info.num_workers
+        worker_id = worker_info.id if worker_info else 0
+        num_workers = worker_info.num_workers if worker_info else 1
 
-        for local_step in range(per_worker):
+        # Partition the actual steps, including a partial final round of workers.
+        for step in range(worker_id, self.num_steps, num_workers):
             batch_shape = self.batch_shape_sampler_function(
                 epoch=self.epoch_count,
-                step=local_step * num_workers + worker_id,
+                step=step,
             )
 
             # Prepare kwargs for the actual batch fetching method
@@ -94,7 +83,7 @@ class _BatchedIterableDataset(IterableDataset[Batch]):
             if b.single_eval_pos is None:
                 b.single_eval_pos = batch_shape.single_eval_pos
             b.optimizer_step_progress = batch_shape.optimizer_step_progress
-            b.step = local_step * num_workers + worker_id + 10000 * self.epoch_count
+            b.step = step + 10000 * self.epoch_count
             yield b
         self.epoch_count += 1
 
@@ -112,16 +101,9 @@ class StandardDataLoader(DataLoader):
     ):
         set_locals_in_self(locals())
 
-        # The stuff outside the or is set as class attribute before instantiation.
         self.epoch_count = 0
+        self.worker_seed_offset = 0
         self.importance_sampling_infos = None
-
-        self.batch_shape_sampler_function = batch_shape_sampler_function
-
-        print("DataLoader.__dict__", self.__dict__)
-
-        # if "device" in self.get_batch_kwargs:
-        #     self.get_batch_kwargs["device"] = "cpu"
 
         # Pass sampler and all kwargs to the dataset
         super().__init__(
@@ -136,9 +118,7 @@ class StandardDataLoader(DataLoader):
             shuffle=False,
             num_workers=num_workers,
             collate_fn=None,  # Dataset yields complete batches
-            persistent_workers=persistent_workers
-            if num_workers > 0
-            else False,  # don't keep workers as we need to update the epoch count
+            persistent_workers=persistent_workers and num_workers > 0,
         )
 
     def __len__(self):
@@ -149,8 +129,12 @@ class StandardDataLoader(DataLoader):
             self, "model"
         ), "Please assign model with `dl.model = ...` before training."
         self.epoch_count += 1
-        self.worker_init_fn = partial(worker_init_fn, epoch=self.epoch_count)
-        # The iteration logic is now handled by _BatchedIterableDataset passed to super().__init__
+        if self.num_workers == 0:
+            self.dataset.epoch_count = self.epoch_count
+        else:
+            self.worker_init_fn = partial(
+                worker_init_fn, epoch=self.epoch_count, seed_offset=self.worker_seed_offset
+            )
         return super().__iter__()
 
 

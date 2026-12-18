@@ -687,13 +687,10 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         torch.Tensors and their requires_grad parameter must be set to True.
 
         :param device: If the model should run on cuda or cpu.
-        :param base_path: Base path of the directory, from which the folders like models_diff can be accessed.
-        :param model_string: Name of the model. Used first to check if the model is already in memory, and if not,
-               tries to load a model with that name from the models_diff directory. It looks for files named as
-               follows: "prior_diff_real_checkpoint" + model_string + "_n_0_epoch_e.cpkt", where e can be a number
-               between 100 and 0, and is checked in a descending order.
-        :param wandb_run_id: If provided, downloads the model from the specified wandb run (entity/project/run_id or just run_id)
-               and loads it. This overrides model_string.
+        :param base_path: Directory containing the local checkpoint.
+        :param model_string: Checkpoint filename within base_path.
+        :param wandb_run_id: Download the latest W&B model unless the local file is a checkpoint
+               of that run and at least as new. Omitting base_path selects the per-run checkpoint cache.
         :param N_ensemble_configurations: The number of ensemble configurations used for the prediction. Thereby the
                accuracy, but also the running time, increases with this number.
         :param no_preprocess_mode: Specifies whether preprocessing is to be performed.
@@ -752,8 +749,10 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
             f"{self.wandb_run_id or ''}|{self.high_cardinality_categorical_threshold}"
         )
 
-        if model_key in self.models_in_memory:
-            model, config, results_file = self.models_in_memory[model_key]
+        checkpoint_time = (self.base_path / self.model_string).stat().st_mtime_ns
+        cached = self.models_in_memory.get(model_key)
+        if cached is not None and cached[0] == checkpoint_time:
+            _, model, config, results_file = cached
         else:
             model, config, results_file = load_model_workflow(
                 name=self.model_string,
@@ -761,7 +760,7 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
                 device=self.device,
                 high_cardinality_categorical_threshold=self.high_cardinality_categorical_threshold,
             )
-            self.models_in_memory[model_key] = (model, config, results_file)
+            self.models_in_memory[model_key] = (checkpoint_time, model, config, results_file)
             if len(self.models_in_memory) == 2:
                 print(
                     "Multiple models in memory. This might lead to memory issues. Consider calling remove_models_from_memory()"

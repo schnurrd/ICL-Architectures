@@ -299,6 +299,7 @@ def main() -> None:
         "max_features": args.max_features,
         "max_classes": args.max_classes,
         "n_splits": args.n_splits,
+        "random_state": args.random_state,
         "batch_size_inference": args.batch_size_inference,
         "n_ensemble_configurations": args.n_ensemble_configurations,
         "preprocess_transforms": list(args.preprocess_transforms),
@@ -443,7 +444,6 @@ def main() -> None:
             experiment=experiment,
             device=device,
             baseline_n_jobs=args.baseline_n_jobs,
-            random_state=args.random_state,
             verbose=args.verbose,
         )
 
