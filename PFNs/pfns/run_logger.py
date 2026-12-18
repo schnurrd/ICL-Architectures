@@ -263,7 +263,7 @@ def download_model_from_wandb(
     run_path: str,
     destination_path: str | None = None,
 ) -> str:
-    """Download the run's latest checkpoint unless a local checkpoint of that run is at least as new."""
+    """Keep the newer checkpoint for this run. Never replace an unverified explicit destination."""
     import wandb
 
     print(f"Attempting to download model from wandb run: {run_path}")
@@ -287,11 +287,16 @@ def download_model_from_wandb(
     run_id = run_path.rstrip("/").split("/")[-1]
 
     def keep_local() -> bool:
-        return (
-            destination.is_file()
-            and (remote_time is None or destination.stat().st_mtime >= remote_time)
-            and is_valid_checkpoint(destination, run_id)
-        )
+        if not destination.is_file():
+            return False
+        if not is_valid_checkpoint(destination, run_id):
+            if destination_path:
+                raise ValueError(
+                    f"Cannot verify that {destination} belongs to W&B run {run_path}. "
+                    "The file was left untouched. Choose a different checkpoint path."
+                )
+            return False
+        return remote_time is None or destination.stat().st_mtime >= remote_time
 
     if keep_local():
         print(f"Keeping {destination}. No newer W&B checkpoint found.")
@@ -319,8 +324,8 @@ def download_model_from_wandb(
 
         staged = Path(tmp_dir) / "checkpoint.pt"
         shutil.copyfile(source, staged)
-        if not is_valid_checkpoint(staged):
-            raise ValueError(f"Invalid PFN checkpoint in run {run_path}.")
+        if not is_valid_checkpoint(staged, run_id):
+            raise ValueError(f"Downloaded checkpoint is invalid or does not match W&B run {run_path}.")
         if remote_time is not None:
             os.utime(staged, (remote_time, remote_time))
         if keep_local():
