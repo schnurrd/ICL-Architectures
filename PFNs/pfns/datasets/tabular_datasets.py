@@ -1,5 +1,4 @@
 import os
-import warnings
 import numpy as np
 import openml
 import pandas as pd

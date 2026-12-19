@@ -214,6 +214,7 @@ PFNs/pfns/datasets/openml_local_cache/
 wandb/
 
 # Experiment outputs (notebooks)
+/results.csv
 PFNs/notebooks/exp_outputs/
 PFNs/notebooks/artifacts/
 trained_minimal_linear_attention_seq_len_generalization/

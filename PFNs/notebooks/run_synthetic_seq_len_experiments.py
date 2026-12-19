@@ -1,7 +1,4 @@
 import argparse
-from pathlib import Path
-
-from pfns.utils import build_exp_outputs_path, get_default_device
 
 from pfns.experiments.model_benchmarks.evaluation import evaluate_models_over_seqlens
 from pfns.experiments.model_benchmarks.fixed_batches import resolve_fixed_batches
@@ -18,26 +15,24 @@ from pfns.experiments.model_benchmarks.io import (
     save_results_bundle,
     upload_results_bundle_to_wandb,
 )
-from pfns.experiments.model_benchmarks.models import load_models_for_benchmark
-from pfns.experiments.model_benchmarks.model_registry import get_all_models
 from pfns.experiments.model_benchmarks.model_registry import (
     MODEL_FAMILIES,
     exclude_oracle_models,
+    get_all_models,
     get_autocast_models_from_registry,
     get_forward_models_from_registry,
-    get_models_from_families,
     get_models_from_names,
 )
-
-DEFAULT_MODEL_FAMILIES_FOR_RUN = MODEL_FAMILIES.keys()  # By default, run all families 
-
+from pfns.experiments.model_benchmarks.models import (
+    load_models_for_benchmark,
+    use_local_checkpoints,
+)
 from pfns.experiments.model_benchmarks.workflows import (
     alias_single_model_seq_len_bundle,
     build_seq_len_run_metadata,
-    merge_seq_len_model_results,
     seq_len_bundle_is_compatible,
-    single_model_seq_len_result_from_bundle,
 )
+from pfns.utils import build_exp_outputs_path, get_default_device
 
 EXPERIMENT = {
     "name": "seq_len_comparison",
@@ -78,7 +73,15 @@ def _parse_seqlen_value(raw_value: str) -> int:
 
 def parse_cli_args():
     parser = argparse.ArgumentParser(
-        description="Run sequence length benchmark experiments."
+        description="Run sequence length benchmark experiments.",
+        allow_abbrev=False,
+    )
+    parser.add_argument(
+        "--no-wandb",
+        action="store_false",
+        dest="wandb_enabled",
+        default=WANDB["enabled"],
+        help="Disable W&B downloads and uploads. Use local or cached checkpoints.",
     )
     parser.add_argument(
         "--models",
@@ -143,7 +146,7 @@ def parse_cli_args():
         default=0,
         help="This run's shard index in [0, num_runs-1].",
     )
-    args, _ = parser.parse_known_args()
+    args = parser.parse_args()
     if args.num_repetitions < 1:
         parser.error("--num-repetitions must be >= 1")
     if args.num_runs < 1:
@@ -154,6 +157,7 @@ def parse_cli_args():
 
 
 CLI_ARGS = parse_cli_args()
+WANDB["enabled"] = CLI_ARGS.wandb_enabled
 EXPERIMENT["num_repetitions"] = CLI_ARGS.num_repetitions
 if CLI_ARGS.seqlen_list is not None:
     EXPERIMENT["seqlen_list"] = CLI_ARGS.seqlen_list
@@ -181,14 +185,6 @@ print(
     f"Sharding config: num_runs={CLI_ARGS.num_runs}, run_index={CLI_ARGS.run_index}"
 )
 
-# Example by family:
-# models_to_compare = get_models_from_families(["transformer"])
-
-# models_to_compare = get_models_from_names([
-#     "equal_params:Transformer_Comb_ST",
-#     "equal_params_new:DeltaNet_Comb_ST",
-# ])
-
 if CLI_ARGS.models:
     all_models_to_compare = get_models_from_names(CLI_ARGS.models)
 else:
@@ -209,6 +205,9 @@ if not models_to_compare:
     )
     raise SystemExit(0)
 
+if not WANDB["enabled"]:
+    models_to_compare = use_local_checkpoints(models_to_compare)
+
 device = str(get_default_device())
 print(f"Using device: {device}")
 print(f"Models assigned to this run: {len(models_to_compare)} / {len(all_model_items)}")
@@ -224,9 +223,6 @@ precomputed_batches = resolve_fixed_batches(
     task_kwargs=TASK_KWARGS,
 )
 print(f"Using {len(precomputed_batches)} fixed batches for this experiment.")
-
-results_by_model = {}
-model_bundle_paths = {}
 
 if WANDB["enabled"] and WANDB["overwrite"]:
     print("WANDB overwrite=True: skipping per-model download and forcing rerun.")
@@ -279,11 +275,6 @@ for model_name, model_config in models_to_compare.items():
                     "Rerunning model."
                 )
             else:
-                results_by_model[model_name] = single_model_seq_len_result_from_bundle(
-                    cached_bundle_for_model,
-                    model_name=model_name,
-                )
-                model_bundle_paths[model_name] = cached_bundle_path
                 reused_cached_result = True
                 if aliased_from is not None and aliased_from != model_name:
                     print(
@@ -320,7 +311,6 @@ for model_name, model_config in models_to_compare.items():
         task_kwargs=TASK_KWARGS,
         precomputed_batches=precomputed_batches,
     )
-    results_by_model[model_name] = model_results
 
     model_bundle_path = make_bundle_path(
         OUTPUT_ROOT,
@@ -332,7 +322,6 @@ for model_name, model_config in models_to_compare.items():
         experiment=EXPERIMENT,
         include_raw_torch=True,
     )
-    model_bundle_paths[model_name] = model_bundle_path
     print(f"Saved per-model bundle for {model_name}: {model_bundle_path}")
 
     if WANDB["enabled"]:

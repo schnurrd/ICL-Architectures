@@ -133,6 +133,8 @@ def run_evaluation(
             device=device,
             model_string=checkpoint.name if checkpoint else "checkpoint.pt",
             wandb_run_id=model_config.get("wandb_run_id"),
+            deltanet_beta_decay=model_config.get("deltanet_beta_decay"),
+            deltanet_beta_decay_t0=model_config.get("deltanet_beta_decay_t0"),
             autocast_dtype=model_config.get("eval_autocast_dtype"),
             high_cardinality_categorical_threshold=model_config.get(
                 "high_cardinality_categorical_threshold"

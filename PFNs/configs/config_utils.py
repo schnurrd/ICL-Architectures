@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-import torch
-
 
 def resolve_eval_pos_split_pct(
     eval_pos_split_pct: float | tuple[float, float] | list[float] | None,
@@ -46,10 +44,8 @@ def resolve_prior_device(
     max_seq_len: int,
     cuda_seq_len_threshold: int = 2000,
 ) -> str:
-    # if torch.cuda.is_available() and max_seq_len > int(cuda_seq_len_threshold):
-    #     return "cuda"
-    # return "cpu"
-    return "cpu" # current tests with the updated prior suggest cpu is even better for long sequences (tested up to 32K)
+    return "cpu"
+
 
 TRAINING_PROFILES = {
     "debug": {"lr": 6.0e-5, "steps_per_epoch": 10, "epochs": 200},

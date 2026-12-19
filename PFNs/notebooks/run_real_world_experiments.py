@@ -30,6 +30,7 @@ from pfns.experiments.model_benchmarks.model_registry import (
     get_models_from_families,
     get_models_from_names,
 )
+from pfns.experiments.model_benchmarks.models import use_local_checkpoints
 from pfns.experiments.model_benchmarks.real_world_presets import (
     DEFAULT_REAL_WORLD_PRESET,
     REAL_WORLD_PRESET_CHOICES,
@@ -75,7 +76,7 @@ def _parse_real_world_preset(preset: str) -> str:
 
 
 def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
-    preset_parser = argparse.ArgumentParser(add_help=False)
+    preset_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     preset_parser.add_argument(
         "--preset",
         "--experiment-preset",
@@ -90,6 +91,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     parser = argparse.ArgumentParser(
         description="Run real-world benchmark experiments with per-model sharding.",
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--preset",
@@ -217,7 +219,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--no-wandb",
         action="store_false",
         dest="wandb_enabled",
-        help="Disable all W&B reads/writes.",
+        help="Disable W&B downloads and uploads. Use local or cached checkpoints.",
     )
     parser.set_defaults(wandb_enabled=DEFAULT_WANDB["enabled"])
     parser.add_argument("--wandb-overwrite", action="store_true", default=DEFAULT_WANDB["overwrite"])
@@ -230,7 +232,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--wandb-artifact-project", type=str, default=wandb_defaults["artifact_project"])
     parser.add_argument("--wandb-mode", type=str, default=wandb_defaults["mode"])
 
-    args, _ = parser.parse_known_args(argv)
+    args = parser.parse_args(argv)
 
     if args.max_samples < 1:
         parser.error("--max-samples must be >= 1")
@@ -340,6 +342,9 @@ def main() -> None:
             f"with num_runs={args.num_runs} (total models={len(all_model_items)})."
         )
         raise SystemExit(0)
+
+    if not wandb_cfg["enabled"]:
+        models_to_compare = use_local_checkpoints(models_to_compare)
 
     device = str(args.device or get_default_device())
     print(f"Using device: {device}")

@@ -595,6 +595,8 @@ def _override_loaded_model_config(
     high_cardinality_categorical_threshold: int | None = None,
     make_causal: bool = False,
     make_non_causal: bool = False,
+    deltanet_beta_decay: str | None = None,
+    deltanet_beta_decay_t0: int | None = None,
 ) -> dict[str, Any]:
     if make_causal and make_non_causal:
         raise ValueError("make_causal and make_non_causal are mutually exclusive.")
@@ -603,6 +605,8 @@ def _override_loaded_model_config(
         high_cardinality_categorical_threshold is None
         and not make_causal
         and not make_non_causal
+        and deltanet_beta_decay is None
+        and deltanet_beta_decay_t0 is None
     ):
         return checkpoint_config
 
@@ -620,6 +624,16 @@ def _override_loaded_model_config(
             high_cardinality_categorical_threshold
         )
         model_config["encoder"] = encoder_config
+
+    if deltanet_beta_decay is not None or deltanet_beta_decay_t0 is not None:
+        backbone = dict(model_config.get("backbone") or {})
+        if backbone.get("model_type") != "deltanet":
+            raise ValueError("DeltaNet decay overrides require a DeltaNet checkpoint.")
+        if deltanet_beta_decay is not None:
+            backbone["deltanet_beta_decay"] = deltanet_beta_decay
+        if deltanet_beta_decay_t0 is not None:
+            backbone["deltanet_beta_decay_t0"] = deltanet_beta_decay_t0
+        model_config["backbone"] = backbone
 
     if make_causal or make_non_causal:
         backbone_config = model_config.get("backbone")
@@ -676,6 +690,8 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         fla_cache_chunk_size: int | None = None,
         autocast_dtype: str | None = None,
         high_cardinality_categorical_threshold: int | None = None,
+        deltanet_beta_decay: str | None = None,
+        deltanet_beta_decay_t0: int | None = None,
     ):
         """
         Initializes the classifier and loads the model.
@@ -710,6 +726,8 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         :param preprocess_transforms: List of preprocessing transforms to consider during inference.
         :param fla_cache_chunk_size: If set and the model uses an FLA backbone, chunk size for cache-backed inference.
         :param high_cardinality_categorical_threshold: Optional override for the encoder normalization threshold.
+        :param deltanet_beta_decay: Optional evaluation override for the DeltaNet write-rate schedule.
+        :param deltanet_beta_decay_t0: Time scale for the inverse decay schedule.
         """
         if wandb_run_id is not None:
             destination_path = (
@@ -741,12 +759,15 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         self.preprocess_transforms = preprocess_transforms
         self.fla_cache_chunk_size = fla_cache_chunk_size
         self.high_cardinality_categorical_threshold = high_cardinality_categorical_threshold
+        self.deltanet_beta_decay = deltanet_beta_decay
+        self.deltanet_beta_decay_t0 = deltanet_beta_decay_t0
         self.categorical_feats: tuple[int, ...] = ()
         self.autocast_dtype = resolve_autocast_dtype(device, autocast_dtype or "auto")
 
         model_key = (
             f"{self.base_path.resolve()}|{self.model_string}|{self.device}|"
             f"{self.wandb_run_id or ''}|{self.high_cardinality_categorical_threshold}"
+            f"|{self.deltanet_beta_decay}|{self.deltanet_beta_decay_t0}"
         )
 
         checkpoint_time = (self.base_path / self.model_string).stat().st_mtime_ns
@@ -759,6 +780,8 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
                 base_path=str(self.base_path),
                 device=self.device,
                 high_cardinality_categorical_threshold=self.high_cardinality_categorical_threshold,
+                deltanet_beta_decay=self.deltanet_beta_decay,
+                deltanet_beta_decay_t0=self.deltanet_beta_decay_t0,
             )
             self.models_in_memory[model_key] = (checkpoint_time, model, config, results_file)
             if len(self.models_in_memory) == 2:
@@ -981,6 +1004,8 @@ def load_model_workflow(
     high_cardinality_categorical_threshold: int | None = None,
     make_causal: bool = False,
     make_non_causal: bool = False,
+    deltanet_beta_decay: str | None = None,
+    deltanet_beta_decay_t0: int | None = None,
 ):
     """
     Loads a saved model from the specified position. This function only restores inference capabilities and
@@ -1005,6 +1030,8 @@ def load_model_workflow(
         high_cardinality_categorical_threshold=high_cardinality_categorical_threshold,
         make_causal=make_causal,
         make_non_causal=make_non_causal,
+        deltanet_beta_decay=deltanet_beta_decay,
+        deltanet_beta_decay_t0=deltanet_beta_decay_t0,
     )
     config: BaseConfig = MainConfig.from_dict(config_dict)
     

@@ -3,7 +3,9 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from pfns.run_logger import configured_checkpoint_path, download_model_from_wandb
+from pfns.run_logger import (
+    configured_checkpoint_path, download_model_from_wandb, is_valid_checkpoint, wandb_checkpoint_path,
+)
 from pfns.model.linear_attention import LinearAttention
 from pfns.scripts.tabpfn_interface import load_model_workflow
 from pfns.utils import get_default_device
@@ -59,6 +61,26 @@ def _apply_linear_attention_state_update_override(
             module.qk_norm = normalized_qk_norm
 
 
+def use_local_checkpoints(models: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Resolve W&B entries to verified local files without changing the registry."""
+    local = models.copy()
+    for name, config in models.items():
+        run_path = config.get("wandb_run_id")
+        if not run_path:
+            continue
+        path = configured_checkpoint_path(config) or wandb_checkpoint_path(run_path)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"--no-wandb expected {name} at {path}. For local weights, "
+                "replace wandb_run_id with base_path in model_registry.py."
+            )
+        if not is_valid_checkpoint(path, run_path.rstrip("/").split("/")[-1]):
+            raise ValueError(f"Cannot verify that {path} belongs to W&B run {run_path}.")
+        local[name] = dict(config, base_path=str(path.parent), checkpoint_name=path.name)
+        del local[name]["wandb_run_id"]
+        local[name].pop("destination_path", None)
+    return local
+
 
 def load_models_for_benchmark(
     models_to_compare: dict[str, dict[str, Any]],
@@ -91,6 +113,8 @@ def load_models_for_benchmark(
             ),
             make_causal=bool(model_config.get("make_causal", False)),
             make_non_causal=bool(model_config.get("make_non_causal", False)),
+            deltanet_beta_decay=model_config.get("deltanet_beta_decay"),
+            deltanet_beta_decay_t0=model_config.get("deltanet_beta_decay_t0"),
         )
         _apply_linear_attention_state_update_override(model, model_config)
         if model_config.get("oracle_hidden_state_baseline"):
