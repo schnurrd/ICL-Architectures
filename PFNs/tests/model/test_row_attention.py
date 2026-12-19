@@ -14,6 +14,12 @@ def _build_attn(**kwargs) -> DeltaNetRowAttention:
     return DeltaNetRowAttention(**defaults)
 
 
+def _build_linear(**kwargs) -> LinearRowAttention:
+    defaults = dict(d_model=8, num_heads=2)
+    defaults.update(kwargs)
+    return LinearRowAttention(**defaults)
+
+
 def _assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
     torch.testing.assert_close(actual, expected, rtol=RTOL, atol=ATOL)
 
@@ -47,13 +53,11 @@ def test_gradients_flow_through_forward() -> None:
         assert torch.isfinite(param.grad).all(), f"{name} has non-finite gradient"
 
 
-def test_incontext_fit_predict_matches_eval_forward() -> None:
+@pytest.mark.parametrize("build,train_len,seq_len", [(_build_attn, 4, 6), (_build_linear, 5, 11)])
+def test_incontext_fit_predict_matches_eval_forward(build, train_len, seq_len) -> None:
     torch.manual_seed(0)
-    attn = _build_attn(zero_init=False)
-    attn.eval()
-
-    train_len = 4
-    x = torch.randn(2, 6, 3, 8)
+    attn = build(zero_init=False).eval()
+    x = torch.randn(2, seq_len, 3, 8)
 
     with torch.no_grad():
         baseline = attn(x, single_eval_pos=train_len)
@@ -82,14 +86,14 @@ def test_train_test_split_holds_during_training() -> None:
     _assert_close(out_train, out_eval)
 
 
-def test_bf16_input_returns_bf16_output() -> None:
+@pytest.mark.parametrize("build,seq_len", [(_build_attn, 6), (_build_linear, 7)])
+def test_bf16_input_returns_bf16_output(build, seq_len) -> None:
     """The CPU fallback accumulates in fp32 but must return the caller's
     dtype -- the fla_config forces bf16 autocast for deltanet, and returning
     fp32 crashes the subsequent out_proj."""
     torch.manual_seed(0)
-    attn = _build_attn(zero_init=False).to(torch.bfloat16)
-    attn.eval()
-    x = torch.randn(2, 6, 3, 8, dtype=torch.bfloat16)
+    attn = build(zero_init=False).to(torch.bfloat16).eval()
+    x = torch.randn(2, seq_len, 3, 8, dtype=torch.bfloat16)
 
     with torch.no_grad():
         out = attn(x, single_eval_pos=4)
@@ -145,25 +149,18 @@ def test_all_train_and_all_test_boundaries() -> None:
     assert torch.isfinite(out_all_test).all()
 
 
-def test_test_positions_are_mutually_independent() -> None:
-    """incontext_predict must not let test tokens see each other: permuting
-    the test chunk should permute the outputs identically."""
+@pytest.mark.parametrize("build,permutation", [(_build_attn, [2, 0, 1]), (_build_linear, [2, 0, 3, 1])])
+def test_test_positions_are_mutually_independent(build, permutation) -> None:
+    """Permuting the test tokens should permute their outputs identically."""
     torch.manual_seed(0)
-    attn = _build_attn(zero_init=False)
-    attn.eval()
-
-    train_len = 4
-    test_len = 3
-    x = torch.randn(2, train_len + test_len, 3, 8)
-
+    attn = build(zero_init=False).eval()
+    x = torch.randn(2, 4 + len(permutation), 3, 8)
+    train_x, test_x = x[:, :4], x[:, 4:]
     with torch.no_grad():
-        _, state = attn.incontext_fit(x[:, :train_len])
-        out_test = attn.incontext_predict(x[:, train_len:], state)
-
-        permutation = torch.tensor([2, 0, 1])
-        out_test_permuted = attn.incontext_predict(x[:, train_len:][:, permutation], state)
-
-    _assert_close(out_test_permuted, out_test[:, permutation])
+        _, state = attn.incontext_fit(train_x)
+        out = attn.incontext_predict(test_x, state)
+        permuted = attn.incontext_predict(test_x[:, permutation], state)
+    _assert_close(permuted, out[:, permutation])
 
 
 def test_incontext_predict_handles_empty_test_chunk() -> None:
@@ -209,23 +206,6 @@ def test_recurrent_state_matches_manual_delta_rule_reference() -> None:
 
 # --- causal linear attention row mixer -------------------------------------
 
-def _build_linear(**kwargs) -> LinearRowAttention:
-    defaults = dict(d_model=8, num_heads=2)
-    defaults.update(kwargs)
-    return LinearRowAttention(**defaults)
-
-
-def test_linear_incontext_fit_predict_matches_eval_forward() -> None:
-    torch.manual_seed(0)
-    attn = _build_linear(zero_init=False).eval()
-    train_len, x = 5, torch.randn(2, 11, 3, 8)
-    with torch.no_grad():
-        baseline = attn(x, single_eval_pos=train_len)
-        out_fit, state = attn.incontext_fit(x[:, :train_len])
-        out_predict = attn.incontext_predict(x[:, train_len:], state)
-    _assert_close(torch.cat([out_fit, out_predict], dim=1), baseline)
-
-
 def test_linear_closed_form_predict_matches_explicit_recurrence() -> None:
     """The closed-form test read must equal one explicit linear-attention
     write+read per test token against a private copy of the state."""
@@ -248,18 +228,6 @@ def test_linear_closed_form_predict_matches_explicit_recurrence() -> None:
     _assert_close(actual, expected)
 
 
-def test_linear_test_positions_are_mutually_independent() -> None:
-    torch.manual_seed(0)
-    attn = _build_linear(zero_init=False).eval()
-    train_len, x = 4, torch.randn(2, 8, 3, 8)
-    with torch.no_grad():
-        _, state = attn.incontext_fit(x[:, :train_len])
-        out = attn.incontext_predict(x[:, train_len:], state)
-        perm = torch.tensor([2, 0, 3, 1])
-        out_perm = attn.incontext_predict(x[:, train_len:][:, perm], state)
-    _assert_close(out_perm, out[:, perm])
-
-
 def test_linear_chunking_matches_unchunked_fit() -> None:
     torch.manual_seed(0)
     a = _build_linear(zero_init=False, chunk_size=None).eval()
@@ -270,15 +238,6 @@ def test_linear_chunking_matches_unchunked_fit() -> None:
         out_a, _ = a.incontext_fit(x)
         out_b, _ = b.incontext_fit(x)
     _assert_close(out_b, out_a)
-
-
-def test_linear_bf16_input_returns_bf16_output() -> None:
-    torch.manual_seed(0)
-    attn = _build_linear(zero_init=False).to(torch.bfloat16).eval()
-    x = torch.randn(2, 7, 3, 8, dtype=torch.bfloat16)
-    with torch.no_grad():
-        out = attn(x, single_eval_pos=4)
-    assert out.dtype == torch.bfloat16
 
 
 # --- regressions ------------------------------------------------------------

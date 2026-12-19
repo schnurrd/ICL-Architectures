@@ -13,6 +13,7 @@ from tests.model.fla_test_utils import (
     build_fla_backbone,
     fla_hidden_size,
     fla_model_config_kwargs,
+    requires_cuda,
 )
 
 BIDIRECTIONAL_FLA_MODEL_TYPES = ("linear_attn", "gla", "deltanet")
@@ -47,7 +48,6 @@ def test_bidirectional_rejects_unsupported_sequence_modes(
     with pytest.raises(ValueError, match="supports only sequence_mode"):
         build_fla_backbone(
             model_type,
-            size="small",
             sequence_mode=sequence_mode,
             bidirectional=True,
         )
@@ -55,10 +55,8 @@ def test_bidirectional_rejects_unsupported_sequence_modes(
 
 @pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
 def test_bidirectional_wraps_every_layer(model_type: str) -> None:
-    backbone = build_fla_backbone(model_type, size="small", bidirectional=True)
-    expected_num_layers = int(
-        fla_model_config_kwargs(model_type, size="small")["num_hidden_layers"]
-    )
+    backbone = build_fla_backbone(model_type, bidirectional=True)
+    expected_num_layers = fla_model_config_kwargs(model_type)["num_hidden_layers"]
 
     assert len(backbone.layers) == expected_num_layers
     assert all(isinstance(layer, BidirectionalFLALayer) for layer in backbone.layers)
@@ -67,13 +65,12 @@ def test_bidirectional_wraps_every_layer(model_type: str) -> None:
 @pytest.mark.parametrize("model_type", UNSUPPORTED_BIDIRECTIONAL_MODEL_TYPES)
 def test_bidirectional_rejects_unsupported_model_types(model_type: str) -> None:
     with pytest.raises(ValueError, match="supports only model_type"):
-        build_fla_backbone(model_type, size="small", bidirectional=True)
+        build_fla_backbone(model_type, bidirectional=True)
 
 
 def test_non_bidirectional_ignores_bidirectional_state_fusion() -> None:
     backbone = build_fla_backbone(
         "gla",
-        size="small",
         bidirectional=False,
         bidirectional_state_fusion="mean_output_two_cache",
     )
@@ -124,7 +121,6 @@ def test_bidirectional_without_shared_weights_rejects_fused_prediction_cache() -
     with pytest.raises(ValueError, match="bidirectional_share_weights=False"):
         build_fla_backbone(
             "deltanet",
-            size="small",
             bidirectional=True,
             bidirectional_share_weights=False,
             bidirectional_state_fusion="mean_output_mean_cache",
@@ -140,23 +136,20 @@ def test_bidirectional_without_shared_weights_rejects_fused_prediction_cache() -
     ],
 )
 @pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
+@requires_cuda
 def test_bidirectional_state_fusion_controls_prediction_cache_type(
     model_type: str,
     state_fusion: str,
     expected_cache_type: type[object],
 ) -> None:
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
     device = torch.device("cuda")
     backbone = build_fla_backbone(
         model_type,
-        size="small",
         bidirectional=True,
         bidirectional_state_fusion=state_fusion,
     ).to(device)
-    embed_dim = fla_hidden_size(model_type, size="small")
+    embed_dim = fla_hidden_size(model_type)
     train_x = torch.randn(2, 5, embed_dim, device=device)
     test_x = torch.randn(2, 3, embed_dim, device=device)
 
@@ -166,73 +159,40 @@ def test_bidirectional_state_fusion_controls_prediction_cache_type(
 
     cache = state["cache_params"]
     assert isinstance(cache, expected_cache_type)
-    if isinstance(cache, BidirectionalFLACache):
-        assert cache.forward_cache is not None
-        assert cache.backward_cache is not None
-    else:
-        assert cache.state_fusion == state_fusion
-        assert cache.cache is not None
     assert out.shape == test_x.shape
     assert torch.isfinite(out).all()
+    if expected_cache_type is BidirectionalFLACache:
+        assert cache.forward_cache is not None
+        assert cache.backward_cache is not None
+        return
 
-
-@pytest.mark.parametrize("state_fusion", ["mean_output_mean_cache"])
-@pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
-def test_bidirectional_fused_prediction_cache_matches_naive_reference(
-    model_type: str,
-    state_fusion: str,
-) -> None:
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
-    torch.manual_seed(0)
-    device = torch.device("cuda")
-    backbone = build_fla_backbone(
-        model_type,
-        size="small",
-        bidirectional=True,
-        bidirectional_state_fusion=state_fusion,
-    ).to(device)
-    embed_dim = fla_hidden_size(model_type, size="small")
-    train_x = torch.randn(2, 5, embed_dim, device=device)
-    test_x = torch.randn(2, 3, embed_dim, device=device)
-
+    assert cache.state_fusion == state_fusion
+    assert cache.cache is not None
     with torch.no_grad():
-        _, state = backbone.incontext_fit(train_x)
-        cache = state["cache_params"]
-        out_fast = backbone.incontext_predict(test_x, state)
-        out_naive = backbone._run_test_with_cache_naive(
+        reference = backbone._run_test_with_cache_naive(
             test_x,
             backbone._copy_cache(cache),
             use_custom_recurrent=True,
             use_custom_shortconv=True,
         )
-
-    assert isinstance(cache, FusedBidirectionalFLACache)
-    assert cache.state_fusion == state_fusion
-    assert cache.cache is not None
-    assert out_fast.shape == test_x.shape
-    assert torch.isfinite(out_fast).all()
     rtol, atol = _bidirectional_cache_tolerances(model_type)
-    torch.testing.assert_close(out_fast, out_naive, rtol=rtol, atol=atol)
+    torch.testing.assert_close(out, reference, rtol=rtol, atol=atol)
 
 
 @pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
+@requires_cuda
 def test_bidirectional_train_tokens_can_use_future_train_context(model_type: str) -> None:
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
     device = torch.device("cuda")
-    bidirectional = build_fla_backbone(model_type, size="small", bidirectional=True).to(device)
+    bidirectional = build_fla_backbone(model_type, bidirectional=True).to(device)
     _enable_bidirectional_fusion(bidirectional)
-    embed_dim = fla_hidden_size(model_type, size="small")
+    embed_dim = fla_hidden_size(model_type)
     train_x = torch.randn(2, 5, embed_dim, device=device)
     perturbed_train_x = train_x.clone()
     perturbed_train_x[:, -1, :] += 10.0
 
     torch.manual_seed(0)
-    causal = build_fla_backbone(model_type, size="small", bidirectional=False).to(device)
+    causal = build_fla_backbone(model_type, bidirectional=False).to(device)
 
     with torch.no_grad():
         bidirectional_out, _ = bidirectional.incontext_fit(train_x)
@@ -255,14 +215,12 @@ def test_bidirectional_train_tokens_can_use_future_train_context(model_type: str
 
 
 @pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
+@requires_cuda
 def test_bidirectional_test_tokens_are_independent(model_type: str) -> None:
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
     device = torch.device("cuda")
-    backbone = build_fla_backbone(model_type, size="small", bidirectional=True).to(device)
-    embed_dim = fla_hidden_size(model_type, size="small")
+    backbone = build_fla_backbone(model_type, bidirectional=True).to(device)
+    embed_dim = fla_hidden_size(model_type)
     train_x = torch.randn(2, 4, embed_dim, device=device)
     test_x = torch.randn(2, 3, embed_dim, device=device)
     perturbed_test_x = test_x.clone()

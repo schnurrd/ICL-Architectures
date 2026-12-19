@@ -22,38 +22,33 @@ class SimpleStyleEncoder(nn.Module):
 
 
 @pytest.fixture(params=[True, False], ids=["batch_first_True", "batch_first_False"])
-def batch_first_setting(request):
-    """Provides True for batch_first=True and False for batch_first=False."""
+def batch_first(request):
     return request.param
 
 
 @pytest.fixture
-def sample_data(batch_first_setting):
-    is_batch_first = batch_first_setting
-    batch_size = 4
-    seq_len_train = 10
-    seq_len_test = 5
-    num_features = 3
-
-    if is_batch_first:
-        train_x = torch.randn(batch_size, seq_len_train, num_features)
-        train_y = torch.randn(batch_size, seq_len_train, 1)
-        test_x = torch.randn(batch_size, seq_len_test, num_features)
-    else:
-        train_x = torch.randn(seq_len_train, batch_size, num_features)
-        train_y = torch.randn(seq_len_train, batch_size, 1)
-        test_x = torch.randn(seq_len_test, batch_size, num_features)
-
+def inputs(batch_first):
+    train_shape = (4, 10) if batch_first else (10, 4)
+    test_shape = (4, 5) if batch_first else (5, 4)
     return {
-        "train_x": train_x,
-        "train_y": train_y,
-        "test_x": test_x,
-        "batch_size": batch_size,
-        "seq_len_train": seq_len_train,
-        "seq_len_test": seq_len_test,
-        "num_features": num_features,
-        "batch_first": is_batch_first,  # Store the flag
+        "x": torch.randn(*train_shape, 3),
+        "y": torch.randn(*train_shape, 1),
+        "test_x": torch.randn(*test_shape, 3),
     }
+
+
+def _small_transformer(batch_first, **kwargs):
+    backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(
+        ninp=32, attention_between_features=True
+    )
+    return TabularModel(
+        transformer_layers=backbone, ninp=32, nhid=64, batch_first=batch_first, **kwargs
+    )
+
+
+def _assert_output_shape(output, inputs, channels=1):
+    assert isinstance(output, torch.Tensor)
+    assert output.shape == (*inputs["test_x"].shape[:2], channels)
 
 
 def test_transformer_init():
@@ -66,34 +61,9 @@ def test_transformer_init():
     assert len(transformer.transformer_layers.layer_stack.layers) == 6
 
 
-def test_transformer_forward(sample_data):
-    """Test basic forward pass with default parameters."""
-    model_batch_first = sample_data["batch_first"]
-    backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(ninp=32, attention_between_features=True)
-    transformer_model = TabularModel(
-        transformer_layers=backbone,
-        ninp=32, nhid=64, batch_first=model_batch_first
-    )
-
-    output = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-    )
-
-    assert isinstance(output, torch.Tensor)
-    if model_batch_first:
-        assert output.shape == (
-            sample_data["batch_size"],
-            sample_data["seq_len_test"],
-            1,
-        )
-    else:
-        assert output.shape == (
-            sample_data["seq_len_test"],
-            sample_data["batch_size"],
-            1,
-        )
+def test_transformer_forward(batch_first, inputs):
+    model = _small_transformer(batch_first)
+    _assert_output_shape(model(**inputs), inputs)
 
 
 def test_add_embeddings_normal_rand_vec():
@@ -202,126 +172,29 @@ def test_isolate_torch_rng():
     assert torch.allclose(tensor_after_2, isolated_tensor2)
 
 
-def test_feature_positional_embeddings(sample_data):
-    """Test different feature positional embedding options."""
-    embedding_types = [
-        "normal_rand_vec",
-        "uni_rand_vec",
-        "learned",
-        "subspace",
-        None,
-    ]
-    model_batch_first = sample_data["batch_first"]
-
-    for emb_type in embedding_types:
-        backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(ninp=32, attention_between_features=True)
-        transformer_model = TabularModel(
-            transformer_layers=backbone,
-            ninp=32,
-            nhid=64,
-            feature_positional_embedding=emb_type,
-            seed=42,
-            batch_first=model_batch_first,
-        )
-
-        output = transformer_model(
-            x=sample_data["train_x"],
-            y=sample_data["train_y"],
-            test_x=sample_data["test_x"],
-        )
-
-        assert isinstance(output, torch.Tensor)
-        if model_batch_first:
-            assert output.shape == (
-                sample_data["batch_size"],
-                sample_data["seq_len_test"],
-                1,
-            )
-        else:
-            assert output.shape == (
-                sample_data["seq_len_test"],
-                sample_data["batch_size"],
-                1,
-            )
+def test_feature_positional_embeddings(batch_first, inputs):
+    for embedding in ("normal_rand_vec", "uni_rand_vec", "learned", "subspace", None):
+        model = _small_transformer(batch_first, feature_positional_embedding=embedding, seed=42)
+        _assert_output_shape(model(**inputs), inputs)
 
 
-def test_features_per_group(sample_data):
-    """Test the features_per_group parameter."""
-    model_batch_first = sample_data["batch_first"]
-    # Set features_per_group=3 to match the number of features in sample data
-    backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(ninp=32, attention_between_features=True)
-    transformer_model = TabularModel(
-        transformer_layers=backbone,
-        ninp=32,
-        nhid=64,
-        features_per_group=3,
-        batch_first=model_batch_first,
-    )
-
-    output = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-    )
-
-    assert isinstance(output, torch.Tensor)
-    if model_batch_first:
-        assert output.shape == (
-            sample_data["batch_size"],
-            sample_data["seq_len_test"],
-            1,
-        )
-    else:
-        assert output.shape == (
-            sample_data["seq_len_test"],
-            sample_data["batch_size"],
-            1,
-        )
+def test_features_per_group(batch_first, inputs):
+    model = _small_transformer(batch_first, features_per_group=inputs["x"].shape[-1])
+    _assert_output_shape(model(**inputs), inputs)
 
 
 @torch.inference_mode()
-def test_cache_trainset_representation(sample_data):
-    """Test caching of trainset representations."""
-    model_batch_first = sample_data["batch_first"]
-    backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(ninp=32, attention_between_features=True)
-    transformer_model = TabularModel(
-        transformer_layers=backbone,
-        ninp=32,
-        nhid=64,
-        cache_trainset_representation=True,
-        batch_first=model_batch_first,
-    )
+def test_cache_trainset_representation(batch_first, inputs):
+    model = _small_transformer(batch_first, cache_trainset_representation=True)
+    expected = model(**inputs)
+    cached = model(x=None, y=None, test_x=inputs["test_x"])
+    assert torch.allclose(expected, cached, atol=1e-7)
 
-    # First forward pass should cache the representations
-    output1 = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-    )
-
-    # Second forward pass should use the cached representations
-    # For cached representation, x and y are None, test_x provides the query points.
-    # The format of test_x should match the model's batch_first setting.
-    output2 = transformer_model(x=None, y=None, test_x=sample_data["test_x"])
-
-    assert torch.allclose(output1, output2, atol=1e-7)
-
-    # Clear cache and results should be different
-    transformer_model.empty_trainset_representation_cache()
-
-    # After clearing, we need to provide train data again
-    output3 = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-    )
-
-    assert torch.allclose(output1, output3, atol=1e-7)  # Should be deterministic
+    model.empty_trainset_representation_cache()
+    assert torch.allclose(expected, model(**inputs), atol=1e-7)
 
 
-def test_decoder_dict(sample_data):
-    """Test custom decoder dictionary."""
-
+def test_decoder_dict(batch_first, inputs):
     class CustomDecoder(nn.Module):
         def __init__(self, ninp, nhid, nout):
             super().__init__()
@@ -336,180 +209,31 @@ def test_decoder_dict(sample_data):
         "custom": (CustomDecoder, 2),  # Custom decoder with 2 outputs
     }
 
-    model_batch_first = sample_data["batch_first"]
-
-    backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(ninp=32, attention_between_features=True)
-    transformer_model = TabularModel(
-        transformer_layers=backbone,
-        ninp=32,
-        nhid=64,
-        decoder_dict=decoder_dict,
-        batch_first=model_batch_first,
-    )
-
-    # Get all outputs
-    outputs = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-        only_return_standard_out=False,
-    )
-
+    model = _small_transformer(batch_first, decoder_dict=decoder_dict)
+    outputs = model(**inputs, only_return_standard_out=False)
     assert isinstance(outputs, dict)
-    assert "standard" in outputs
-    assert "custom" in outputs
+    _assert_output_shape(outputs["standard"], inputs)
+    _assert_output_shape(outputs["custom"], inputs, channels=2)
 
-    if model_batch_first:
-        expected_shape_standard = (
-            sample_data["batch_size"],
-            sample_data["seq_len_test"],
-            1,
-        )
-        expected_shape_custom = (
-            sample_data["batch_size"],
-            sample_data["seq_len_test"],
-            2,
-        )
+
+@pytest.mark.parametrize("with_y_style", [False, True], ids=["style", "style_and_y"])
+def test_style_encoder(batch_first, inputs, with_y_style):
+    encoder = SimpleStyleEncoder(32)
+    model = _small_transformer(
+        batch_first, style_encoder=encoder, y_style_encoder=encoder if with_y_style else None
+    )
+    # Style vectors always use batch-first layout.
+    batch_size = inputs["x"].shape[0 if batch_first else 1]
+    num_features = inputs["x"].shape[-1]
+    if with_y_style:
+        y_style = torch.randn(batch_size, 5)
+        _assert_output_shape(model(**inputs, y_style=y_style), inputs)
     else:
-        expected_shape_standard = (
-            sample_data["seq_len_test"],
-            sample_data["batch_size"],
-            1,
-        )
-        expected_shape_custom = (
-            sample_data["seq_len_test"],
-            sample_data["batch_size"],
-            2,
-        )
-    assert outputs["standard"].shape == expected_shape_standard
-    assert outputs["custom"].shape == expected_shape_custom
+        y_style = None
 
-
-def test_style_encoder(sample_data):
-    """Test the style encoder functionality."""
-    style_encoder_module = SimpleStyleEncoder(32)
-    model_batch_first = sample_data["batch_first"]
-
-    backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(ninp=32, attention_between_features=True)
-    transformer_model = TabularModel(
-        transformer_layers=backbone,
-        ninp=32,
-        nhid=64,
-        style_encoder=style_encoder_module,
-        batch_first=model_batch_first,
-    )
-
-    # Create style vectors for each batch (always batch-first for style)
-    style = torch.randn(sample_data["batch_size"], 5)
-
-    output = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-        style=style,
-    )
-
-    assert isinstance(output, torch.Tensor)
-    if model_batch_first:
-        expected_shape = (
-            sample_data["batch_size"],
-            sample_data["seq_len_test"],
-            1,
-        )
-    else:
-        expected_shape = (
-            sample_data["seq_len_test"],
-            sample_data["batch_size"],
-            1,
-        )
-    assert output.shape == expected_shape
-
-    # Test per-feature style vectors (always batch-first for style)
-    feature_style = torch.randn(
-        sample_data["batch_size"], sample_data["num_features"], 5
-    )
-
-    output2 = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-        style=feature_style,
-    )
-
-    assert isinstance(output2, torch.Tensor)
-    assert output2.shape == expected_shape
-
-
-def test_y_style_encoder(sample_data):
-    """Test the y_style encoder functionality."""
-    style_encoder_module = SimpleStyleEncoder(32)
-    model_batch_first = sample_data["batch_first"]
-
-    backbone = TransformerBackboneConfig(nhead=2, nhid=64, nlayers=2).create_backbone(ninp=32, attention_between_features=True)
-    transformer_model = TabularModel(
-        transformer_layers=backbone,
-        ninp=32,
-        nhid=64,
-        style_encoder=style_encoder_module,  # y_style_encoder requires attention_between_features=True
-        y_style_encoder=style_encoder_module,
-        attention_between_features=True,  # Required for y_style_encoder
-        batch_first=model_batch_first,
-    )
-
-    # Create y_style vectors for each batch (always batch-first for style)
-    y_style = torch.randn(sample_data["batch_size"], 5)
-
-    output = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-        y_style=y_style,
-    )
-
-    assert isinstance(output, torch.Tensor)
-    if model_batch_first:
-        expected_shape = (
-            sample_data["batch_size"],
-            sample_data["seq_len_test"],
-            1,
-        )
-    else:
-        expected_shape = (
-            sample_data["seq_len_test"],
-            sample_data["batch_size"],
-            1,
-        )
-    assert output.shape == expected_shape
-
-    # Test with both style and y_style
-    style = torch.randn(sample_data["batch_size"], 5)
-
-    output2 = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-        style=style,
-        y_style=y_style,
-    )
-
-    assert isinstance(output2, torch.Tensor)
-    assert output2.shape == expected_shape
-
-    # Test per-feature style with both style and y_style
-    feature_style = torch.randn(
-        sample_data["batch_size"], sample_data["num_features"], 5
-    )
-
-    output3 = transformer_model(
-        x=sample_data["train_x"],
-        y=sample_data["train_y"],
-        test_x=sample_data["test_x"],
-        style=feature_style,
-        y_style=y_style,
-    )
-
-    assert isinstance(output3, torch.Tensor)
-    assert output3.shape == expected_shape
+    for shape in [(batch_size, 5), (batch_size, num_features, 5)]:
+        output = model(**inputs, style=torch.randn(*shape), y_style=y_style)
+        _assert_output_shape(output, inputs)
 
 
 @pytest.mark.parametrize(
@@ -774,89 +498,41 @@ def test_tabular_model_passes_categorical_inds_to_input_normalization():
     assert torch.equal(recording_step.last_input[:, :, 1], recording_step.last_output[:, :, 1])
 
 
-@pytest.mark.parametrize(
-    "attention_between_features",
-    [False, True],
-)
+@pytest.mark.parametrize("attention_between_features", [False, True])
 def test_transformer_overfit(attention_between_features):
-    """Test that a tiny transformer can overfit a simple classification task."""
+    """Learn a different cyclic label permutation for each batch item."""
     with isolate_torch_rng(seed=0, device=torch.device("cpu")):
-        # Create a tiny transformer for a simple classification task
-        batch_size = 3
-        seq_len_train = 3  # 3 examples in context
-        seq_len_test = 3  # 3 examples to predict
-        emsize = 16  # Small embedding size
-        num_classes = 3  # 3-way classification
-
-        # Create a tiny transformer
-        backbone = TransformerBackboneConfig(nhead=2, nhid=32, nlayers=2).create_backbone(ninp=emsize, attention_between_features=attention_between_features)
-        transformer = TabularModel(
+        num_classes = 3
+        backbone = TransformerBackboneConfig(nhead=2, nhid=32, nlayers=2).create_backbone(
+            ninp=16, attention_between_features=attention_between_features
+        )
+        model = TabularModel(
             transformer_layers=backbone,
-            ninp=emsize,
+            ninp=16,
             nhid=32,
-            features_per_group=1,
             seed=42,
             decoder_dict={"standard": (None, num_classes)},
             attention_between_features=attention_between_features,
         )
-
-        # # Add a classification head
-        # transformer.decoder_dict = torch.nn.ModuleDict({
-        #     "classification": torch.nn.Linear(emsize, num_classes)
-        # })
-
-        # Create training data: map input 0,1,2 to class 0,1,2
-        x_train = torch.zeros((batch_size, seq_len_train, 1), device="cpu")
-        y_train = torch.zeros((batch_size, seq_len_train, 1), device="cpu")
-
-        # Create test data with the same pattern
-        x_test = torch.zeros((batch_size, seq_len_test, 1), device="cpu")
-        y_test = torch.zeros((batch_size, seq_len_test), device="cpu", dtype=torch.long)
-
-        # Set the first dimension of each feature to 0, 1, or 2 to represent our input
-        for i in range(batch_size):
-            for j in range(seq_len_train):
-                x_train[i, j] = j % num_classes  # Input is 0, 1, 2
-                y_train[i, j] = (j + i) % num_classes  # Input is 0, 1, 2
-
-            for j in range(seq_len_test):
-                x_test[i, j] = j % num_classes  # Input is 0, 1, 2
-                y_test[i, j] = (j + i) % num_classes  # Input is 0, 1, 2
-
-        # Set up optimizer
-        optimizer = optim.Adam(transformer.parameters(), lr=0.01)
+        # Four test positions keep the sequence and class dimensions distinct.
+        labels = torch.arange(num_classes)
+        x = torch.tensor([0., 1., 2., 0.]).view(1, 4, 1).expand(3, -1, -1)
+        y = (x.squeeze(-1).long() + labels[:, None]) % num_classes
+        x_train, y_train = x[:, :3], y[:, :3].float().unsqueeze(-1)
+        optimizer = optim.Adam(model.parameters(), lr=0.01)
         criterion = CrossEntropyLoss()
 
-        # Train the model to overfit
-        transformer.train()
+        model.train()
         for step in range(100):
             optimizer.zero_grad()
-
-            scramble = torch.randperm(seq_len_train)
-
-            # Forward pass
-            logits = transformer(
-                x=x_train[:, scramble],
-                y=y_train[:, scramble],
-                test_x=x_test,
-            )
-
-            # Calculate loss
-            loss = criterion(logits, y_test)
-
-            # Backward pass and optimize
+            order = torch.randperm(x_train.size(1))
+            logits = model(x=x_train[:, order], y=y_train[:, order], test_x=x)
+            loss = criterion(logits.transpose(1, 2), y)
             loss.backward()
             optimizer.step()
 
-            # Check if we've overfit
-            if step % 20 == 0 or step == 99:
-                with torch.no_grad():
-                    # Get predictions
-                    _, predicted = torch.max(logits, 1)
-                    accuracy = (predicted == y_test).float().mean().item()
-                    print(f"Step {step}, Loss: {loss.item():.4f}, Accuracy: {accuracy:.2f}")
+            if step % 20 == 0 and loss.item() < 0.1 and torch.equal(logits.argmax(-1), y):
+                break
 
-                    if accuracy == 1.0 and loss.item() < 0.1:
-                        print("Successfully overfit the data!")
-                        return
-    raise Exception("Failed to overfit the data.")
+        assert loss.item() < 0.1
+        torch.testing.assert_close(logits.argmax(-1), y)

@@ -1,4 +1,6 @@
+import runpy
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -29,3 +31,14 @@ def test_continue_from_wandb_trains_outside_the_cache(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match="stop"):
             run_training_cli.main()
     assert download.call_args.kwargs["destination_path"] == str(tmp_path / "abc" / "checkpoint.pt")
+
+
+@pytest.mark.parametrize("script", ["run_real_world_experiments.py", "run_synthetic_seq_len_experiments.py"])
+def test_benchmark_offline_requires_local_checkpoint(script, tmp_path, monkeypatch):
+    path = Path(__file__).parents[1] / "notebooks" / script
+    monkeypatch.setattr(sys, "argv", [script, "--no-wandb", "--models", "DeltaNet_Comb_ST"])
+    monkeypatch.setattr("pfns.utils.build_exp_outputs_path", lambda *args: tmp_path)
+    monkeypatch.setattr("pfns.run_logger.build_exp_outputs_path", lambda *args: tmp_path / "missing.pt")
+    with patch("wandb.Api", side_effect=AssertionError("unexpected W&B access")):
+        with pytest.raises(FileNotFoundError, match="--no-wandb.*DeltaNet_Comb_ST"):
+            runpy.run_path(str(path), run_name="__main__")

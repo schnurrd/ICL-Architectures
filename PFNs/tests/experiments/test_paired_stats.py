@@ -60,18 +60,17 @@ def test_holm_handles_nan() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_rank_biserial_is_one_when_all_differences_positive() -> None:
-    assert rank_biserial_correlation(np.array([0.1, 0.2, 0.3])) == pytest.approx(1.0)
-
-
-def test_rank_biserial_is_minus_one_when_all_negative() -> None:
-    assert rank_biserial_correlation(np.array([-0.1, -0.2])) == pytest.approx(-1.0)
-
-
-def test_rank_biserial_is_zero_for_symmetric_differences() -> None:
-    assert rank_biserial_correlation(
-        np.array([0.1, -0.1, 0.2, -0.2])
-    ) == pytest.approx(0.0)
+@pytest.mark.parametrize(
+    "differences, expected",
+    [
+        pytest.param([0.1, 0.2, 0.3], 1.0, id="positive"),
+        pytest.param([-0.1, -0.2], -1.0, id="negative"),
+        pytest.param([0.1, -0.1, 0.2, -0.2], 0.0, id="symmetric"),
+        pytest.param([0.0, 0.0, 0.1, 0.2], 1.0, id="ignore-ties"),
+    ],
+)
+def test_rank_biserial_correlation(differences, expected):
+    assert rank_biserial_correlation(np.array(differences)) == pytest.approx(expected)
 
 
 def test_rank_biserial_rewards_consistency_not_magnitude() -> None:
@@ -82,12 +81,6 @@ def test_rank_biserial_rewards_consistency_not_magnitude() -> None:
     inconsistent = np.array([1.0, -1.0] * 10)
     assert rank_biserial_correlation(consistent) == pytest.approx(1.0)
     assert abs(rank_biserial_correlation(inconsistent)) < 0.2
-
-
-def test_rank_biserial_ignores_exact_ties() -> None:
-    assert rank_biserial_correlation(
-        np.array([0.0, 0.0, 0.1, 0.2])
-    ) == pytest.approx(1.0)
 
 
 # --------------------------------------------------------------------------

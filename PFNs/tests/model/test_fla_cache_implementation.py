@@ -15,7 +15,9 @@ from tests.model.fla_test_utils import (
     fla_model_config_kwargs,
     fla_hidden_size,
     fla_tolerances,
+    requires_cuda,
 )
+
 
 def _run_repeated_cache_reference(
     backbone,
@@ -59,10 +61,8 @@ def test_fla_output_unpacker_accepts_tuple_outputs():
     assert cache is None
 
 
+@requires_cuda
 def test_fla_linear_attn_matches_gla_without_gating():
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
     device = torch.device("cuda")
 
@@ -207,11 +207,9 @@ def test_deltanet_beta_decay_tokens_per_step_validates_backbone_config():
 
 
 @pytest.mark.parametrize("tokens_per_step", [1, 2])
+@requires_cuda
 def test_deltanet_beta_decay_cached_test_paths_agree(tokens_per_step: int):
     """The parallel and sequential cached test paths use the same decay schedule."""
-    if not torch.cuda.is_available():
-        pytest.skip("FLA DeltaNet kernel requires CUDA/Triton.")
-
     torch.manual_seed(0)
     device = torch.device("cuda")
     backbone = build_fla_backbone(
@@ -292,10 +290,8 @@ def test_deltanet_beta_decay_patch_accepts_positional_beta():
     assert actual_state == "state"
 
 
+@requires_cuda
 def test_deltanet_beta_decay_patch_matches_manual_decayed_beta():
-    if not torch.cuda.is_available():
-        pytest.skip("FLA DeltaNet kernel requires CUDA/Triton.")
-
     import fla.layers.delta_net as deltanet_layer
     from pfns.model.fla_patches import (
         _apply_deltanet_beta_decay,
@@ -340,10 +336,8 @@ def test_deltanet_beta_decay_patch_matches_manual_decayed_beta():
     "case",
     ["linear_attn", "gla", "deltanet", "gated_deltanet"],
 )
+@requires_cuda
 def test_final_state_readout_kernels_match_native_final_state_readout(case: str):
-    if not torch.cuda.is_available():
-        pytest.skip("FLA final-state readout requires CUDA/Triton.")
-
     torch.manual_seed(0)
 
     import fla.layers.delta_net as deltanet_layer
@@ -448,13 +442,11 @@ def test_final_state_readout_kernels_match_native_final_state_readout(case: str)
         ("gated_deltanet", "chunk"),
     ],
 )
+@requires_cuda
 def test_final_state_readout_chunk_kernels_match_selected_final_state(
     case: str,
     chunk_kernel: str,
 ):
-    if not torch.cuda.is_available():
-        pytest.skip("FLA final-state readout requires CUDA/Triton.")
-
     torch.manual_seed(0)
 
     import fla.layers.delta_net as deltanet_layer
@@ -566,9 +558,8 @@ def test_final_state_readout_chunk_kernels_match_selected_final_state(
 @pytest.mark.filterwarnings(
     "ignore:ShortConvolution is crucial to the performance.*:UserWarning"
 )
+@requires_cuda
 def test_final_state_readout_gated_deltanet_backbone_training_supports_backward():
-    if not torch.cuda.is_available():
-        pytest.skip("FLA final-state readout requires CUDA/Triton.")
     if not torch.cuda.is_bf16_supported():
         pytest.skip("This regression test mirrors the bf16 training path.")
 
@@ -608,10 +599,8 @@ def test_final_state_readout_gated_deltanet_backbone_training_supports_backward(
     )
 
 
+@requires_cuda
 def test_final_state_readout_eval_test_tokens_are_independent():
-    if not torch.cuda.is_available():
-        pytest.skip("FLA final-state readout requires CUDA/Triton.")
-
     torch.manual_seed(0)
     backbone = build_fla_backbone(
         "linear_attn",
@@ -778,109 +767,67 @@ def test_final_state_readout_stateless_gla_handles_4d_and_5d_readout_shapes():
     )
 
 
-@pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
-def test_fla_test_cache_matches_naive(model_type: str):
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
+def _matching_backbones(model_type, *, chunk_size=None):
+    reference = build_fla_backbone(model_type, train=True)
+    candidate = build_fla_backbone(model_type, train=True, cache_chunk_size=chunk_size)
+    candidate.load_state_dict(reference.state_dict())
+    return reference.cuda(), candidate.cuda()
 
+
+def _split_inputs(model_type, train_len, test_len):
+    x = torch.randn(2, train_len + test_len, fla_hidden_size(model_type), device="cuda")
+    return x[:, :train_len], x[:, train_len:]
+
+
+@pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
+@requires_cuda
+def test_fla_test_cache_matches_naive(model_type: str):
     torch.manual_seed(0)
     backbone = build_fla_backbone(model_type, train=True)
     if model_type == "gated_deltanet":
         backbone.eval()
-    device = torch.device("cuda")
-    backbone = backbone.to(device)
+    backbone = backbone.cuda()
+    train_x, test_x = _split_inputs(model_type, train_len=12, test_len=8)
 
-    batch_size = 2
-    seq_len = 20
-    num_tokens = 1
-    embed_dim = fla_hidden_size(model_type)
-    train_len = 12
-    assert 0 < train_len < seq_len
-
-    x = torch.randn(batch_size, seq_len, num_tokens, embed_dim, device=device)
-    x_batched = x.transpose(1, 2).reshape(batch_size * num_tokens, seq_len, embed_dim)
-    train_x = x_batched[:, :train_len]
-    test_x = x_batched[:, train_len:]
-    test_len = test_x.size(1)
-    assert test_len > 1
+    def fresh_cache():
+        _, cache = backbone._run_fla(train_x)
+        assert cache is not None
+        return cache
 
     with torch.no_grad():
-        out_full, _ = backbone._run_fla(x_batched)
-        out_full_test = out_full[:, train_len:]
-
-        _, past_1 = backbone._run_fla(train_x)
-        assert past_1 is not None
+        out_full, _ = backbone._run_fla(torch.cat([train_x, test_x], dim=1))
+        out_full_test = out_full[:, train_x.size(1):]
         out_naive = backbone._run_test_with_cache_naive(
-            test_x,
-            past_1,
-            use_custom_recurrent=False,
-            use_custom_shortconv=False,
+            test_x, fresh_cache(), use_custom_recurrent=False, use_custom_shortconv=False
         )
-
-        _, past_2 = backbone._run_fla(train_x)
-        assert past_2 is not None
-        out_fast = backbone._run_test_with_cache(test_x, past_2)
-
-        _, past_3 = backbone._run_fla(train_x)
-        assert past_3 is not None
-        perm = torch.randperm(test_len, device=device)
-        test_x_swapped = test_x[:, perm, :]
-        out_swapped = backbone._run_test_with_cache(test_x_swapped, past_3)
-        inv_perm = torch.argsort(perm)
-        out_swapped = out_swapped[:, inv_perm, :]
-
-        # perturb a different test token and ensure another position is unchanged
-        _, past_4 = backbone._run_fla(train_x)
-        assert past_4 is not None
-        test_x_pert = test_x.clone()
-        test_x_pert[:, 0:1, :] += 10.0
-        out_pert = backbone._run_test_with_cache(test_x_pert, past_4)
-        
-        _, past_5 = backbone._run_fla(train_x)
-        assert past_5 is not None
+        out_fast = backbone._run_test_with_cache(test_x, fresh_cache())
         out_cached_repeat = _run_repeated_cache_reference(
-            backbone,
-            test_x,
-            past_5,
-            use_custom_recurrent=False,
-            use_custom_shortconv=False,
+            backbone, test_x, fresh_cache(), use_custom_recurrent=False, use_custom_shortconv=False
         )
-    
-    rtol, atol = fla_cache_equivalence_tolerances(model_type)
-    
 
+        perm = torch.randperm(test_x.size(1), device=test_x.device)
+        out_swapped = backbone._run_test_with_cache(test_x[:, perm], fresh_cache())
+        out_swapped = out_swapped[:, perm.argsort()]
+
+        test_x_pert = test_x.clone()
+        test_x_pert[:, 0] += 10.0
+        out_pert = backbone._run_test_with_cache(test_x_pert, fresh_cache())
+
+    rtol, atol = fla_cache_equivalence_tolerances(model_type)
     torch.testing.assert_close(out_fast, out_naive, rtol=rtol, atol=atol)
     torch.testing.assert_close(out_cached_repeat, out_fast, rtol=rtol, atol=atol)
     torch.testing.assert_close(out_cached_repeat, out_naive, rtol=rtol, atol=atol)
     torch.testing.assert_close(out_fast, out_swapped, rtol=rtol, atol=atol)
-    torch.testing.assert_close(out_fast[:, 1:2, :], out_pert[:, 1:2, :], rtol=rtol, atol=atol)
+    torch.testing.assert_close(out_fast[:, 1:], out_pert[:, 1:], rtol=rtol, atol=atol)
     assert not torch.allclose(out_full_test, out_fast, rtol=1e-8, atol=1e-8)
-        
+
 
 @pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
+@requires_cuda
 def test_fla_cache_allows_train_gradients(model_type: str):
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
-    backbone_naive = build_fla_backbone(model_type, train=True)
-    backbone_fast = build_fla_backbone(model_type, train=True)
-    backbone_fast.load_state_dict(backbone_naive.state_dict())
-    device = torch.device("cuda")
-    backbone_naive = backbone_naive.to(device)
-    backbone_fast = backbone_fast.to(device)
-
-    batch_size = 2
-    seq_len = 20
-    num_tokens = 1
-    embed_dim = fla_hidden_size(model_type)
-    train_len = 12
-    assert 0 < train_len < seq_len
-
-    x = torch.randn(batch_size, seq_len, num_tokens, embed_dim, device=device)
-    x_batched = x.transpose(1, 2).reshape(batch_size * num_tokens, seq_len, embed_dim)
-    train_x_base = x_batched[:, :train_len].detach()
-    test_x = x_batched[:, train_len:].detach()
+    backbone_naive, backbone_fast = _matching_backbones(model_type)
+    train_x_base, test_x = _split_inputs(model_type, train_len=12, test_len=8)
 
     train_x_naive = train_x_base.clone().requires_grad_(True)
     _, past_naive = backbone_naive._run_fla(train_x_naive)
@@ -905,30 +852,11 @@ def test_fla_cache_allows_train_gradients(model_type: str):
     torch.testing.assert_close(train_x_fast.grad, train_x_naive.grad, rtol=rtol, atol=atol)
 
 @pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
+@requires_cuda
 def test_fla_cache_chunking_matches_gradients(model_type: str):
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
-    backbone_full = build_fla_backbone(model_type, cache_chunk_size=None, train=True)
-    backbone_chunked = build_fla_backbone(model_type, cache_chunk_size=4, train=True)
-    backbone_chunked.load_state_dict(backbone_full.state_dict())
-    device = torch.device("cuda")
-    backbone_full = backbone_full.to(device)
-    backbone_chunked = backbone_chunked.to(device)
-
-    batch_size = 2
-    seq_len = 20
-    num_tokens = 1
-    embed_dim = fla_hidden_size(model_type)
-    train_len = 10
-    assert 0 < train_len < seq_len
-
-    x = torch.randn(batch_size, seq_len, num_tokens, embed_dim, device=device)
-    x_batched = x.transpose(1, 2).reshape(batch_size * num_tokens, seq_len, embed_dim)
-    train_x_base = x_batched[:, :train_len].detach()
-    test_x_base = x_batched[:, train_len:].detach()
-    assert test_x_base.size(1) > 4
+    backbone_full, backbone_chunked = _matching_backbones(model_type, chunk_size=4)
+    train_x_base, test_x_base = _split_inputs(model_type, train_len=10, test_len=10)
 
     train_x_full = train_x_base.clone().requires_grad_(True)
     test_x_full = test_x_base.clone().requires_grad_(True)
@@ -968,30 +896,11 @@ def test_fla_cache_chunking_matches_gradients(model_type: str):
 
 
 @pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
+@requires_cuda
 def test_stateless_matches_repeated_cache_outputs_and_grads(model_type: str):
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
-    backbone_stateless = build_fla_backbone(model_type, train=True)
-    backbone_reference = build_fla_backbone(model_type, train=True)
-    backbone_reference.load_state_dict(backbone_stateless.state_dict())
-    device = torch.device("cuda")
-    backbone_stateless = backbone_stateless.to(device)
-    backbone_reference = backbone_reference.to(device)
-
-    batch_size = 2
-    seq_len = 10
-    num_tokens = 1
-    embed_dim = fla_hidden_size(model_type)
-    train_len = 6
-    assert 0 < train_len < seq_len
-
-    x = torch.randn(batch_size, seq_len, num_tokens, embed_dim, device=device)
-    x_batched = x.transpose(1, 2).reshape(batch_size * num_tokens, seq_len, embed_dim)
-    train_x_base = x_batched[:, :train_len].detach()
-    test_x_base = x_batched[:, train_len:].detach()
-    test_len = test_x_base.size(1)
+    backbone_stateless, backbone_reference = _matching_backbones(model_type)
+    train_x_base, test_x_base = _split_inputs(model_type, train_len=6, test_len=4)
 
     train_x_stateless = train_x_base.clone().requires_grad_(True)
     test_x_stateless = test_x_base.clone().requires_grad_(True)
@@ -1027,56 +936,54 @@ def test_stateless_matches_repeated_cache_outputs_and_grads(model_type: str):
 
 
 @pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
-@pytest.mark.parametrize("batch_size,test_len,size", [(1, 4, "small"), (2, 1, "small"), (2, 6, "medium")])
-def test_edge_cases(model_type: str, batch_size: int, test_len: int, size: str):
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
+@pytest.mark.parametrize(
+    "batch_size,train_len,test_len,size",
+    [
+        (1, 8, 4, "small"),
+        (2, 8, 1, "small"),
+        (2, 8, 6, "medium"),
+        (2, 128, 8, "small"),
+        (2, 256, 8, "small"),
+    ],
+)
+@requires_cuda
+def test_cache_matches_naive_across_shapes(model_type, batch_size, train_len, test_len, size):
     torch.manual_seed(42)
-    backbone = build_fla_backbone(model_type, train=True, size=size)
-    device = torch.device("cuda")
-    backbone = backbone.to(device)
-
+    # DeltaNet switches to a chunk kernel at 64 tokens that requires bf16.
+    use_bf16 = model_type == "deltanet" and train_len >= 64
+    dtype = torch.bfloat16 if use_bf16 else torch.float32
+    backbone = build_fla_backbone(model_type, train=True, size=size).to("cuda", dtype=dtype)
     embed_dim = fla_hidden_size(model_type, size=size)
-    train_len = 8
-    train_x = torch.randn(batch_size, train_len, embed_dim, device=device)
-    test_x = torch.randn(batch_size, test_len, embed_dim, device=device)
+    train_x = torch.randn(batch_size, train_len, embed_dim, device="cuda", dtype=dtype)
+    test_x = torch.randn(batch_size, test_len, embed_dim, device="cuda", dtype=dtype)
 
     with torch.no_grad():
         _, past = backbone._run_fla(train_x)
+        assert past is not None
+        reference_cache = backbone._copy_cache(past)
         out_fast = backbone._run_test_with_cache(test_x, past)
         out_naive = backbone._run_test_with_cache_naive(
             test_x,
-            backbone._copy_cache(past),
+            reference_cache,
             use_custom_recurrent=False,
             use_custom_shortconv=False,
         )
 
     rtol, atol = fla_tolerances(model_type)
+    if use_bf16:
+        rtol, atol = max(rtol, 5e-3), max(atol, 5e-3)
     torch.testing.assert_close(out_fast, out_naive, rtol=rtol, atol=atol)
 
 
 @pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
+@requires_cuda
 def test_model_parameter_gradients(model_type: str):
     """Test that model parameter gradients match between naive and fast implementations."""
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(0)
-    backbone_naive = build_fla_backbone(model_type, train=True)
-    backbone_fast = build_fla_backbone(model_type, train=True)
-    backbone_fast.load_state_dict(backbone_naive.state_dict())
-    device = torch.device("cuda")
-    backbone_naive = backbone_naive.to(device)
-    backbone_fast = backbone_fast.to(device)
-
-    batch_size = 2
+    backbone_naive, backbone_fast = _matching_backbones(model_type)
     embed_dim = fla_hidden_size(model_type)
-    train_len = 8
-    test_len = 4
-
-    train_x = torch.randn(batch_size, train_len, embed_dim, device=device, requires_grad=True)
-    test_x = torch.randn(batch_size, test_len, embed_dim, device=device)
+    train_x = torch.randn(2, 8, embed_dim, device="cuda")
+    test_x = torch.randn(2, 4, embed_dim, device="cuda")
 
     train_x_naive = train_x.detach().clone().requires_grad_(True)
     _, past_naive = backbone_naive._run_fla(train_x_naive)
@@ -1112,11 +1019,9 @@ def test_model_parameter_gradients(model_type: str):
 
 
 @pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
+@requires_cuda
 def test_outputs_different_from_autoregressive(model_type: str):
     """Stateless parallel outputs should differ from autoregressive full-sequence outputs."""
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
     torch.manual_seed(42)
     backbone = build_fla_backbone(model_type, train=True)
     device = torch.device("cuda")
@@ -1142,51 +1047,6 @@ def test_outputs_different_from_autoregressive(model_type: str):
     assert not torch.allclose(out_full_test, out_cached, rtol=1e-4, atol=1e-4), (
         "Stateless cached output should differ from full autoregressive output"
     )
-
-
-@pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
-@pytest.mark.parametrize("train_len", [128, 256])
-def test_long_training_context(model_type: str, train_len: int):
-    """Test with long training contexts to stress-test cache handling.
-    Note: DeltaNet requires bfloat16 for sequences ≥64 tokens (chunk kernel limitation).
-    """
-    if not torch.cuda.is_available():
-        pytest.skip("FLA backend requires CUDA/Triton for this test.")
-
-    torch.manual_seed(42)
-    backbone = build_fla_backbone(model_type, train=True)
-    device = torch.device("cuda")
-    
-    # DeltaNet's chunk kernel requires bfloat16
-    use_bf16 = model_type == "deltanet"
-    if use_bf16:
-        backbone = backbone.to(device).to(torch.bfloat16)
-    else:
-        backbone = backbone.to(device)
-
-    batch_size = 2
-    embed_dim = fla_hidden_size(model_type)
-    test_len = 8
-    
-    dtype = torch.bfloat16 if use_bf16 else torch.float32
-    train_x = torch.randn(batch_size, train_len, embed_dim, device=device, dtype=dtype)
-    test_x = torch.randn(batch_size, test_len, embed_dim, device=device, dtype=dtype)
-
-    with torch.no_grad():
-        _, past = backbone._run_fla(train_x)
-        assert past is not None
-        out_fast = backbone._run_test_with_cache(test_x, past)
-        out_naive = backbone._run_test_with_cache_naive(
-            test_x,
-            backbone._copy_cache(past),
-            use_custom_recurrent=False,
-            use_custom_shortconv=False,
-        )
-
-    rtol, atol = fla_tolerances(model_type)
-    if use_bf16:
-        rtol, atol = max(rtol, 5e-3), max(atol, 5e-3)
-    torch.testing.assert_close(out_fast, out_naive, rtol=rtol, atol=atol)
 
 
 if __name__ == "__main__":

@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
+import torch
 
+from configs.fla.fla_config import get_config
+from pfns import run_evaluation_cli
 from pfns.experiments.model_benchmarks.io import save_dataframe_bundle
+from pfns.experiments.model_benchmarks.model_registry import get_models_from_names
 from pfns.experiments.model_benchmarks.models import (
     _apply_linear_attention_state_update_override,
+    load_models_for_benchmark,
 )
 from pfns.experiments.model_benchmarks.real_world_presets import get_real_world_preset
 from pfns.experiments.model_benchmarks.workflows import (
@@ -19,6 +24,39 @@ from pfns.experiments.model_benchmarks.workflows import (
     single_model_seq_len_result_from_bundle,
 )
 from pfns.model.linear_attention import LinearAttention
+from pfns.scripts.tabpfn_interface import TabPFNClassifier
+
+
+@pytest.mark.parametrize("final_state", [False, True])
+def test_deltanet_eval_only_decay_in_both_benchmarks(tmp_path, monkeypatch, final_state):
+    base = "Non_Causal_DeltaNet" if final_state else "DeltaNet_Comb_ST"
+    name = base + "_online_inverse_eval_only"
+    config = get_config(
+        model_type="deltanet", hidden_size=32, final_state_readout=final_state,
+        config_kwargs_override={"num_hidden_layers": 1}, use_short_conv=True,
+    )
+    torch.save(
+        {"config": config.to_dict(), "model_state_dict": config.model.create_model().state_dict()},
+        tmp_path / "checkpoint.pt",
+    )
+    entry = get_models_from_names([name])[name]
+    del entry["wandb_run_id"]
+    entry["base_path"] = str(tmp_path)
+    models, _ = load_models_for_benchmark({name: entry}, device="cpu")
+
+    monkeypatch.setattr(TabPFNClassifier, "models_in_memory", {})
+    monkeypatch.setattr(run_evaluation_cli, "get_real_world_benchmark_dataset_ids", lambda _: [])
+    monkeypatch.setattr(run_evaluation_cli, "evaluate_on_openml", lambda **kw: kw["models"][0])
+    classifier = run_evaluation_cli.run_evaluation(model_config=entry, device="cpu")
+    for model in (models[name], classifier.model):
+        backbone = model.transformer_layers
+        assert (backbone.deltanet_beta_decay, backbone.deltanet_beta_decay_t0) == ("online_inverse", 256)
+
+    # Direct classifier calls share a cache, so the two schedules must stay separate.
+    original = TabPFNClassifier(base_path=tmp_path, device="cpu")
+    changed = TabPFNClassifier(base_path=tmp_path, device="cpu", deltanet_beta_decay="online_inverse")
+    assert original.model.transformer_layers.deltanet_beta_decay == "none"
+    assert changed.model.transformer_layers.deltanet_beta_decay == "online_inverse"
 
 
 def test_build_seq_len_run_metadata():

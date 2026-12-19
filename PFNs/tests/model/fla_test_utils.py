@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import os
 
+import pytest
 import torch
+
+requires_cuda = pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="FLA kernels require CUDA/Triton."
+)
 
 
 def _filter_model_types(model_types: tuple[str, ...]) -> tuple[str, ...]:
