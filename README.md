@@ -8,7 +8,7 @@ Unified framework for comparing sequence-model architectures for in-context lear
 
 ## Installation
 
-Clone the repository with submodules. The TabPFN-v1 prior is included as a submodule in `prior-repos/tabpfn-v1-prior`.
+Clone the repository with its submodule, the TabPFN-v1 prior:
 
 ```bash
 git clone --recurse-submodules https://github.com/schnurrd/ICL-Architectures.git
@@ -59,7 +59,7 @@ The first training steps of an FLA model can take a few minutes while Triton com
 
 All models from the paper are trained with the config files in `PFNs/configs/`. Variants such as final-state readout, the write-rate decay, the training setup and the mitigation strategies are selected with repeatable `--config-arg KEY=VALUE` arguments, using the arguments of each config's `get_config`. The configs and their curriculum-learning options are described in [PFNs/configs/README.md](PFNs/configs/README.md). Run the script with `--help` for all options, such as resuming from a W&B run with `--continue-from-wandb`.
 
-W&B logging is on by default and goes to the default entity of the logged-in wandb user; set `WANDB_ENTITY` to log to a team instead, or pass `--no-wandb` to train without a wandb account. For restricted environments, set `mode="offline"` in the config file (or `WANDB_MODE=offline`) and sync later with `wandb sync`.
+W&B logging is on by default and goes to the default entity of the logged-in wandb user. Set `WANDB_ENTITY` to log to a team, set `WANDB_MODE=offline` to sync later with `wandb sync`, or pass `--no-wandb` to train without a wandb account.
 
 ## Evaluation
 
@@ -74,9 +74,7 @@ python PFNs/pfns/run_evaluation_cli.py \
     --batch_size_inference 16
 ```
 
-This `--model_path` matches the transformer training example above when run with `--no-wandb`. If wandb is enabled, replace `default` with the wandb run ID printed by the training command.
-
-With `--wandb_run_id`, evaluation uses a separate cache per run by default. A local checkpoint is kept only if it belongs to that run and is not older than the W&B artifact.
+This `--model_path` matches the transformer training example above. If wandb is enabled, replace `default` with the wandb run ID printed by the training command. With `--wandb_run_id`, the checkpoint is cached per run and downloaded again only when the W&B artifact is newer.
 
 Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`, `tabarena_full`, `tabarena_medium` and `tabarena_largest_5`. A lower `--batch_size_inference` reduces GPU memory use without changing the results. Run the script with `--help` for all options.
 
@@ -90,17 +88,15 @@ Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`
 
 The benchmarks themselves are run with [run_synthetic_seq_len_experiments.py](PFNs/notebooks/run_synthetic_seq_len_experiments.py) and [run_real_world_experiments.py](PFNs/notebooks/run_real_world_experiments.py); [report_oracle_real_data.py](PFNs/notebooks/report_oracle_real_data.py) summarises the hidden-state oracle on the largest TabArena datasets.
 
-All notebooks except the minimal reproduction require trained model checkpoints. These checkpoints are not included in this release; train the models with the [training CLI](#training). To use a local checkpoint, replace the `wandb_run_id` of its entry in [model_registry.py](PFNs/pfns/experiments/model_benchmarks/model_registry.py) with `"base_path": "<directory containing checkpoint.pt>"`. Without a W&B login the notebooks skip the W&B results cache and compute all results locally.
+All notebooks except the minimal reproduction require trained model checkpoints, which are not included in this release. Train the models with the [training CLI](#training) and replace the `wandb_run_id` of their entries in [model_registry.py](PFNs/pfns/experiments/model_benchmarks/model_registry.py) with `"base_path": "<directory containing checkpoint.pt>"`.
+
+Without access to our W&B team (`icl_arch`), pass `--no-wandb` to both benchmark scripts and set `"enabled": False` in the `WANDB` dictionary of the first two notebooks. The scripts then use only local or cached checkpoints. For paired synthetic comparisons across machines, reuse the same `batches.pt` under `exp_outputs/seq_len/fixed_batches/`.
 
 ### Minimal sequence-length degradation reproduction
 
 The [minimal reproduction notebook](PFNs/notebooks/minimal_linear_attention_seq_len_generalization.ipynb) is standalone: it trains small causal and non-causal linear-attention PFN variants on short contexts and evaluates them on longer context lengths. At the default settings (two models, 100k steps each), a full run takes about 2 hours on an RTX 5070.
 
-For non-interactive runs, the notebook has a script companion:
-[minimal_linear_attention_seq_len_generalization.py](PFNs/notebooks/minimal_linear_attention_seq_len_generalization.py).
-It writes outputs under `minimal_linear_attention_seq_len_generalization_runs/`
-unless `--output-root` is set, and can log to the
-`minimal_linear_attention_seq_len_generalization` wandb project with `--wandb`.
+For non-interactive runs, use the [script version](PFNs/notebooks/minimal_linear_attention_seq_len_generalization.py), which writes to `minimal_linear_attention_seq_len_generalization_runs/` and logs to wandb with `--wandb`.
 
 ## Repository structure
 
