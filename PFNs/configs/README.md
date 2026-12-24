@@ -16,6 +16,23 @@ Keyword arguments of `get_config` are set from the training CLI with repeatable
 - `transformer_experiments/tabpfn_transformer_masking.py`: transformer attention-masking variants
   (see [masking_doc.md](transformer_experiments/masking_doc.md)).
 
+## Main models of the paper
+
+Use the default transformer config for Softmax and `use_final_norm=False` in `linear_attention_config.py` for Linear Non-Causal.
+For `fla_config.py`, set `model_type` to `linear_attn` (Linear Causal), `gla` (Linear Gated), `mamba2` (Mamba-2), `gated_deltanet` (Delta Gated) or `deltanet` (all other Delta models).
+
+- For Delta-FS, add `final_state_readout=True`.
+- For every decay variant, add `deltanet_beta_decay=online_inverse` and `deltanet_beta_decay_t0=256`.
+- For Delta + Decay (Int-MT), also add `sequence_mode=Int_MT`, `use_short_conv=True` and `deltanet_beta_decay_tokens_per_step=2`.
+
+Training precision depends on the hardware by default. To match the original runs, pass these flags directly to the training CLI.
+
+| Models | Training flags |
+| --- | --- |
+| Softmax | `--train-mixed-precision --train-mixed-precision-dtype fp16` |
+| All `model_type=deltanet` variants | `--train-mixed-precision --train-mixed-precision-dtype bf16` |
+| Linear Non-Causal, Linear Causal, Linear Gated, Mamba-2, Delta Gated | `--no-train-mixed-precision` |
+
 ## Curriculum learning parameters
 
 Curriculum learning is configured via `get_config(...)` arguments in configs such as

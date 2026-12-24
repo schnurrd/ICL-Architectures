@@ -494,7 +494,8 @@ def get_models_from_families(family_names: Iterable[str]) -> dict[str, dict[str,
 
 
 def get_all_models() -> dict[str, dict[str, Any]]:
-    return get_models_from_families(MODEL_FAMILIES)
+    # Keep historical selectors available explicitly without duplicating paper comparisons.
+    return get_models_from_families(name for name in MODEL_FAMILIES if name not in {"transformer", "subsampled"})
 
 
 def get_autocast_models_from_registry(

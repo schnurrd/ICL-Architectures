@@ -35,7 +35,7 @@ python PFNs/notebooks/run_real_world_experiments.py \
     --checkpoint-dir exp_outputs/checkpoints-v1.0.0 --models deltanet-final-state-decay.pt
 ```
 
-`run_synthetic_seq_len_experiments.py` takes the same two options. Omit `--models` to run all 11 models. With `--checkpoint-dir`, neither script needs W&B access.
+`run_synthetic_seq_len_experiments.py` takes the same two options. Omit `--models` to run all 11 models. For TabArena, pass `--preset tabarena` to `run_real_world_experiments.py`. With `--checkpoint-dir`, neither script needs W&B access.
 
 ## Training
 
@@ -68,7 +68,7 @@ python PFNs/pfns/run_training_cli.py PFNs/configs/fla/fla_config.py \
 
 The first training steps of an FLA model can take a few minutes while Triton compiles and autotunes its kernels; later runs reuse the cache.
 
-All models from the paper are trained with the config files in `PFNs/configs/`. Variants such as final-state readout, the write-rate decay, the training setup and the mitigation strategies are selected with repeatable `--config-arg KEY=VALUE` arguments, using the arguments of each config's `get_config`. The configs and their curriculum-learning options are described in [PFNs/configs/README.md](PFNs/configs/README.md). Run the script with `--help` for all options, such as resuming from a W&B run with `--continue-from-wandb`.
+All models from the paper are trained with the config files in `PFNs/configs/`. Variants such as final-state readout, the write-rate decay, the training setup and the mitigation strategies are selected with repeatable `--config-arg KEY=VALUE` arguments, using the arguments of each config's `get_config`. The configs, the arguments of the 11 main models and the curriculum-learning options are described in [PFNs/configs/README.md](PFNs/configs/README.md). Run the script with `--help` for all options, such as resuming from a W&B run with `--continue-from-wandb`.
 
 W&B logging is on by default and goes to the default entity of the logged-in wandb user. Set `WANDB_ENTITY` to log to a team, set `WANDB_MODE=offline` to sync later with `wandb sync`, or pass `--no-wandb` to train without a wandb account.
 
@@ -87,7 +87,7 @@ python PFNs/pfns/run_evaluation_cli.py \
 
 This `--model_path` matches the transformer training example above. If wandb is enabled, replace `default` with the wandb run ID printed by the training command. With `--wandb_run_id`, the checkpoint is cached per run and downloaded again only when the W&B artifact is newer.
 
-Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`, `tabarena_full`, `tabarena_medium` and `tabarena_largest_5`. A lower `--batch_size_inference` reduces GPU memory use without changing the results. Run the script with `--help` for all options.
+Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`, `tabarena_full`, `tabarena_medium` and `tabarena_largest_5`. Run the script with `--help` for all options. By default, the script limits each dataset to 1,000 rows. To use all rows in the paper’s TabArena datasets, pass `--benchmark tabarena_full --max_samples 1000000`.
 
 ## Reproducing the paper
 
