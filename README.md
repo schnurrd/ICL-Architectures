@@ -28,7 +28,7 @@ Tested on Linux with NVIDIA RTX 5070 and RTX 2080 Ti GPUs and CUDA 12.8 and 12.9
 
 ## Pretrained models
 
-Download `manifest.json` and the models you need from [GitHub Releases](https://github.com/schnurrd/ICL-Architectures/releases) into `exp_outputs/checkpoints-v1.0.0/`. Only `softmax.pt` also runs on CPU.
+Download `manifest.json` and the models you need from the [v1.0.0 release](https://github.com/schnurrd/ICL-Architectures/releases/tag/checkpoints-v1.0.0) into `exp_outputs/checkpoints-v1.0.0/`. Only `softmax.pt` also runs on CPU.
 
 ```bash
 python PFNs/notebooks/run_real_world_experiments.py \
