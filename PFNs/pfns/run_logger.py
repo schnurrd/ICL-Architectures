@@ -272,11 +272,9 @@ def download_model_from_wandb(
         run = api.run(run_path)
     except Exception as err:
         raise RuntimeError(
-            f"Could not access the checkpoint of W&B run {run_path!r}. The trained "
-            "checkpoints are not part of this release. Train the model with "
-            "PFNs/pfns/run_training_cli.py (see the README) and point its entry in "
-            "model_registry.py at the local checkpoint by replacing 'wandb_run_id' "
-            "with 'base_path': '<checkpoint directory>'."
+            f"Could not access W&B run {run_path!r}. Check your W&B permissions. "
+            "For released models, use --checkpoint-dir with the benchmark scripts "
+            "or --model_path and --checkpoint_name with run_evaluation_cli.py."
         ) from err
 
     destination = (

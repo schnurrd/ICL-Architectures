@@ -26,6 +26,17 @@ source .venv/bin/activate
 
 Tested on Linux with NVIDIA RTX 5070 and RTX 2080 Ti GPUs and CUDA 12.8 and 12.9. Run the tests with `pytest`.
 
+## Pretrained models
+
+Download `manifest.json` and the models you need from [GitHub Releases](https://github.com/schnurrd/ICL-Architectures/releases) into `exp_outputs/checkpoints-v1.0.0/`. Only `softmax.pt` also runs on CPU.
+
+```bash
+python PFNs/notebooks/run_real_world_experiments.py \
+    --checkpoint-dir exp_outputs/checkpoints-v1.0.0 --models deltanet-final-state-decay.pt
+```
+
+`run_synthetic_seq_len_experiments.py` takes the same two options. Omit `--models` to run all 11 models. With `--checkpoint-dir`, neither script needs W&B access.
+
 ## Training
 
 Models are trained with `run_training_cli.py` from a Python config file that defines a `config` variable or a `get_config(...)` function.
@@ -88,9 +99,11 @@ Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`
 
 The benchmarks themselves are run with [run_synthetic_seq_len_experiments.py](PFNs/notebooks/run_synthetic_seq_len_experiments.py) and [run_real_world_experiments.py](PFNs/notebooks/run_real_world_experiments.py); [report_oracle_real_data.py](PFNs/notebooks/report_oracle_real_data.py) summarises the hidden-state oracle on the largest TabArena datasets.
 
-All notebooks except the minimal reproduction require trained model checkpoints, which are not included in this release. Train the models with the [training CLI](#training) and replace the `wandb_run_id` of their entries in [model_registry.py](PFNs/pfns/experiments/model_benchmarks/model_registry.py) with `"base_path": "<directory containing checkpoint.pt>"`.
+Use the [pretrained models](#pretrained-models) for the main comparisons. In the first two notebooks, set `CHECKPOINT_DIR` and `CHECKPOINT_MODELS` in the first code cell. Some figures need additional oracle or ablation runs.
 
-Without access to our W&B team (`icl_arch`), pass `--no-wandb` to both benchmark scripts and set `"enabled": False` in the `WANDB` dictionary of the first two notebooks. The scripts then use only local or cached checkpoints. For paired synthetic comparisons across machines, reuse the same `batches.pt` under `exp_outputs/seq_len/fixed_batches/`.
+For models you [train yourself](#training), replace `wandb_run_id` in the matching [registry entries](PFNs/pfns/experiments/model_benchmarks/model_registry.py) with `"base_path": "<directory containing checkpoint.pt>"`, pass `--no-wandb` to the scripts and set `"enabled": False` in the notebooks' `WANDB` dictionary.
+
+For paired synthetic comparisons across machines, reuse the same `batches.pt` under `exp_outputs/seq_len/fixed_batches/`.
 
 ### Minimal sequence-length degradation reproduction
 

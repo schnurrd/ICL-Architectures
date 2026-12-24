@@ -30,7 +30,11 @@ from pfns.experiments.model_benchmarks.model_registry import (
     get_models_from_families,
     get_models_from_names,
 )
-from pfns.experiments.model_benchmarks.models import use_local_checkpoints
+from pfns.experiments.model_benchmarks.models import (
+    checkpoint_model_names,
+    load_checkpoint_manifest,
+    use_local_checkpoints,
+)
 from pfns.experiments.model_benchmarks.real_world_presets import (
     DEFAULT_REAL_WORLD_PRESET,
     REAL_WORLD_PRESET_CHOICES,
@@ -109,7 +113,7 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--models",
         nargs="+",
         default=None,
-        help="Optional exact model names to evaluate.",
+        help="Registry keys or, with --checkpoint-dir, filenames such as deltanet-final-state-decay.pt.",
     )
     parser.add_argument(
         "--families",
@@ -209,7 +213,13 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--device", type=str, default=None)
     parser.add_argument("--verbose", action="store_true", help="Verbose dataset-level logging.")
 
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        help="Use local checkpoints and manifest.json without W&B. Defaults to all models in the manifest.",
+    )
+    source.add_argument(
         "--wandb-enabled",
         action="store_true",
         dest="wandb_enabled",
@@ -293,6 +303,12 @@ def _resolve_selected_models(args: argparse.Namespace) -> dict[str, dict[str, An
 
 def main() -> None:
     args = parse_cli_args()
+    manifest = None
+    if args.checkpoint_dir is not None:
+        manifest = load_checkpoint_manifest(args.checkpoint_dir)
+        args.wandb_enabled = False
+        if args.models or not args.families:
+            args.models = checkpoint_model_names(manifest, args.models)
 
     experiment = {
         "name": args.experiment_name,
@@ -344,7 +360,7 @@ def main() -> None:
         raise SystemExit(0)
 
     if not wandb_cfg["enabled"]:
-        models_to_compare = use_local_checkpoints(models_to_compare)
+        models_to_compare = use_local_checkpoints(models_to_compare, manifest)
 
     device = str(args.device or get_default_device())
     print(f"Using device: {device}")

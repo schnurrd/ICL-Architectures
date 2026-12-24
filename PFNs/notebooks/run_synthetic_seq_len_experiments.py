@@ -1,4 +1,5 @@
 import argparse
+from pathlib import Path
 
 from pfns.experiments.model_benchmarks.evaluation import evaluate_models_over_seqlens
 from pfns.experiments.model_benchmarks.fixed_batches import resolve_fixed_batches
@@ -24,6 +25,8 @@ from pfns.experiments.model_benchmarks.model_registry import (
     get_models_from_names,
 )
 from pfns.experiments.model_benchmarks.models import (
+    checkpoint_model_names,
+    load_checkpoint_manifest,
     load_models_for_benchmark,
     use_local_checkpoints,
 )
@@ -77,6 +80,11 @@ def parse_cli_args():
         allow_abbrev=False,
     )
     parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        help="Use local checkpoints and manifest.json without W&B. Defaults to all models in the manifest.",
+    )
+    parser.add_argument(
         "--no-wandb",
         action="store_false",
         dest="wandb_enabled",
@@ -87,10 +95,7 @@ def parse_cli_args():
         "--models",
         nargs="+",
         default=None,
-        help=(
-            "Optional exact model names to evaluate. "
-            "Example: --models equal_params:Transformer_Comb_ST equal_params_new:DeltaNet_Comb_ST"
-        ),
+        help="Registry keys or, with --checkpoint-dir, filenames such as softmax.pt.",
     )
     parser.add_argument(
         "--num-repetitions",
@@ -157,6 +162,11 @@ def parse_cli_args():
 
 
 CLI_ARGS = parse_cli_args()
+manifest = None
+if CLI_ARGS.checkpoint_dir is not None:
+    manifest = load_checkpoint_manifest(CLI_ARGS.checkpoint_dir)
+    CLI_ARGS.wandb_enabled = False
+    CLI_ARGS.models = checkpoint_model_names(manifest, CLI_ARGS.models)
 WANDB["enabled"] = CLI_ARGS.wandb_enabled
 EXPERIMENT["num_repetitions"] = CLI_ARGS.num_repetitions
 if CLI_ARGS.seqlen_list is not None:
@@ -206,7 +216,7 @@ if not models_to_compare:
     raise SystemExit(0)
 
 if not WANDB["enabled"]:
-    models_to_compare = use_local_checkpoints(models_to_compare)
+    models_to_compare = use_local_checkpoints(models_to_compare, manifest)
 
 device = str(get_default_device())
 print(f"Using device: {device}")

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+from pathlib import Path
 from typing import Any
 
 from pfns.run_logger import (
@@ -10,6 +13,7 @@ from pfns.model.linear_attention import LinearAttention
 from pfns.scripts.tabpfn_interface import load_model_workflow
 from pfns.utils import get_default_device
 
+from .model_registry import get_models_from_names
 from .oracle_hidden_state_baseline import build_oracle_hidden_state_baseline
 
 
@@ -61,25 +65,92 @@ def _apply_linear_attention_state_update_override(
             module.qk_norm = normalized_qk_norm
 
 
-def use_local_checkpoints(models: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Resolve W&B entries to verified local files without changing the registry."""
+CheckpointManifest = dict[str, tuple[Path, str]]
+
+
+def load_checkpoint_manifest(directory: Path) -> CheckpointManifest:
+    """Index the release by registry key. A user may have downloaded only one model."""
+    directory = directory.resolve()
+    manifest = directory / "manifest.json"
+    if not manifest.is_file():
+        raise FileNotFoundError(f"Download manifest.json from the same release as the checkpoints into {directory}.")
+    data = json.loads(manifest.read_text())
+    entries = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"Expected a non-empty models list in {manifest}.")
+
+    checkpoints = {}
+    for entry in entries:
+        try:
+            name, filename, digest = entry["registry_key"], entry["file"], entry["sha256"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f"Expected registry_key, file and sha256 in {manifest}.") from exc
+        if not all(isinstance(value, str) and value for value in (name, filename, digest)):
+            raise ValueError(f"Invalid checkpoint entry in {manifest}.")
+        if name in checkpoints:
+            raise ValueError(f"Duplicate registry key {name!r} in {manifest}.")
+        path = directory / filename
+        if path.name != filename or path.resolve().parent != directory:
+            raise ValueError(f"Expected a local filename for {name} in {manifest}.")
+        checkpoints[name] = (path, digest)
+    return checkpoints
+
+
+def checkpoint_model_names(manifest: CheckpointManifest, requested: list[str] | None) -> list[str]:
+    """Translate release filenames to registry keys before model selection and sharding."""
+    if not requested:
+        return list(manifest)
+    names = []
+    for model in requested:
+        if model in manifest:
+            names.append(model)
+            continue
+        matches = [key for key, (path, _) in manifest.items() if path.name == model]
+        if len(matches) != 1:
+            raise ValueError(f"Expected a unique filename or registry key in manifest.json for {model!r}.")
+        names.append(matches[0])
+    return names
+
+
+def use_local_checkpoints(
+    models: dict[str, dict[str, Any]],
+    manifest: CheckpointManifest | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Resolve selected models from a release or the W&B cache without changing the registry."""
     local = models.copy()
     for name, config in models.items():
-        run_path = config.get("wandb_run_id")
-        if not run_path:
+        if manifest is not None and config.get("runner") != "baseline":
+            if name not in manifest:
+                raise ValueError(f"{name} is missing from manifest.json. Select a released model with --models.")
+            path, digest = manifest[name]
+            if not path.is_file():
+                raise FileNotFoundError(
+                    f"Missing checkpoint for {name} at {path}. Download it or select available files with --models."
+                )
+            with path.open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != digest:
+                    raise ValueError(f"SHA-256 mismatch for {name} at {path}.")
+        elif run_path := config.get("wandb_run_id"):
+            path = configured_checkpoint_path(config) or wandb_checkpoint_path(run_path)
+            if not path.is_file():
+                raise FileNotFoundError(
+                    f"--no-wandb expected {name} at {path}. For released weights, use --checkpoint-dir."
+                )
+            if not is_valid_checkpoint(path, run_path.rstrip("/").split("/")[-1]):
+                raise ValueError(f"Cannot verify that {path} belongs to W&B run {run_path}.")
+        else:
             continue
-        path = configured_checkpoint_path(config) or wandb_checkpoint_path(run_path)
-        if not path.is_file():
-            raise FileNotFoundError(
-                f"--no-wandb expected {name} at {path}. For local weights, "
-                "replace wandb_run_id with base_path in model_registry.py."
-            )
-        if not is_valid_checkpoint(path, run_path.rstrip("/").split("/")[-1]):
-            raise ValueError(f"Cannot verify that {path} belongs to W&B run {run_path}.")
         local[name] = dict(config, base_path=str(path.parent), checkpoint_name=path.name)
-        del local[name]["wandb_run_id"]
+        local[name].pop("wandb_run_id", None)
         local[name].pop("destination_path", None)
     return local
+
+
+def get_release_models(directory: Path, requested: list[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Resolve and verify a notebook selection using the same rules as the benchmark scripts."""
+    manifest = load_checkpoint_manifest(directory)
+    names = checkpoint_model_names(manifest, requested)
+    return use_local_checkpoints(get_models_from_names(names), manifest)
 
 
 def load_models_for_benchmark(
