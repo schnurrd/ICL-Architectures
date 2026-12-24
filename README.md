@@ -24,7 +24,7 @@ uv sync
 source .venv/bin/activate
 ```
 
-Tested on Linux with NVIDIA RTX 5070 and RTX 2080 Ti GPUs and CUDA 12.8 and 12.9. Run the tests with `pytest`.
+Tested on Linux with an NVIDIA RTX 5070 and CUDA 12.8. Run the tests with `pytest`.
 
 ## Pretrained models
 
