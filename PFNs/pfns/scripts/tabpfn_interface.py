@@ -664,7 +664,7 @@ def _override_loaded_model_config(
     return config
 
 
-class TabPFNClassifier(BaseEstimator, ClassifierMixin):
+class TabPFNClassifier(ClassifierMixin, BaseEstimator):
     """Refactored TabPFN Classifier with separated preprocessing and model."""
 
     models_in_memory = {}
@@ -717,9 +717,7 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         :param only_inference: Indicates if the model should be loaded to only restore inference capabilities or also
                training capabilities. Note that the training capabilities are currently not being fully restored.
         :param seed: Seed that is used for the prediction. Allows for a deterministic behavior of the predictions.
-        :param batch_size_inference: This parameter is a trade-off between performance and memory consumption.
-               The computation done with different values for batch_size_inference is the same,
-               but it is split into smaller/larger batches.
+        :param batch_size_inference: Limits the batch dimension. A single dataset has batch size one.
         :param no_grad: If set to false, allows for the computation of gradients with respect to X_train and X_test.
                For this to correctly function no_preprocessing_mode must be set to true.
         :param subsample_dataset_size: If set to an integer and the number of samples in the dataset exceeds this number, a subsample of the data is taken.
@@ -729,6 +727,9 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         :param deltanet_beta_decay: Optional evaluation override for the DeltaNet write-rate schedule.
         :param deltanet_beta_decay_t0: Time scale for the inverse decay schedule.
         """
+        # Keep the arguments unchanged for sklearn's clone().
+        self.base_path = base_path
+        self.model_string = model_string
         if wandb_run_id is not None:
             destination_path = (
                 os.path.join(str(base_path), model_string)
@@ -743,8 +744,7 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
             model_string = os.path.basename(model_path)
 
         self.device = device
-        self.base_path = Path(base_path) if base_path is not None else default_base_path
-        self.model_string = model_string
+        base_path = Path(base_path) if base_path is not None else default_base_path
         self.wandb_run_id = wandb_run_id
         self.N_ensemble_configurations = N_ensemble_configurations
         self.no_preprocess_mode = no_preprocess_mode
@@ -762,22 +762,23 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         self.deltanet_beta_decay = deltanet_beta_decay
         self.deltanet_beta_decay_t0 = deltanet_beta_decay_t0
         self.categorical_feats: tuple[int, ...] = ()
-        self.autocast_dtype = resolve_autocast_dtype(device, autocast_dtype or "auto")
+        self.autocast_dtype = autocast_dtype
+        resolve_autocast_dtype(device, autocast_dtype or "auto")  # reject unknown names early
 
         model_key = (
-            f"{self.base_path.resolve()}|{self.model_string}|{self.device}|"
+            f"{base_path.resolve()}|{model_string}|{self.device}|"
             f"{self.wandb_run_id or ''}|{self.high_cardinality_categorical_threshold}"
-            f"|{self.deltanet_beta_decay}|{self.deltanet_beta_decay_t0}"
+            f"|{self.deltanet_beta_decay}|{self.deltanet_beta_decay_t0}|{self.fla_cache_chunk_size}"
         )
 
-        checkpoint_time = (self.base_path / self.model_string).stat().st_mtime_ns
+        checkpoint_time = (base_path / model_string).stat().st_mtime_ns
         cached = self.models_in_memory.get(model_key)
         if cached is not None and cached[0] == checkpoint_time:
             _, model, config, results_file = cached
         else:
             model, config, results_file = load_model_workflow(
-                name=self.model_string,
-                base_path=str(self.base_path),
+                name=model_string,
+                base_path=str(base_path),
                 device=self.device,
                 high_cardinality_categorical_threshold=self.high_cardinality_categorical_threshold,
                 deltanet_beta_decay=self.deltanet_beta_decay,
@@ -829,8 +830,7 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         else:
         X should be of type torch.Tensors (y can be np.array or torch.Tensor)
         """
-        if categorical_feats is not None:
-            self.categorical_feats = tuple(categorical_feats)
+        self.categorical_feats = () if categorical_feats is None else tuple(categorical_feats)
         if self.no_grad:
             # Check that X and y have correct shape
             X, y = check_X_y(X, y, ensure_all_finite=False)
@@ -963,7 +963,7 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
             batch_size_inference=self.batch_size_inference,
             average_logits=True,
             extend_features=True,
-            autocast_dtype=self.autocast_dtype,
+            autocast_dtype=resolve_autocast_dtype(self.device, self.autocast_dtype or "auto"),
             no_grad=self.no_grad,
             categorical_feats=self.categorical_feats,
             seed=self.seed,
@@ -978,7 +978,13 @@ class TabPFNClassifier(BaseEstimator, ClassifierMixin):
         )
 
         prediction_ = prediction.squeeze(0)
-        return prediction_.detach().float().cpu().numpy() if self.no_grad else prediction_
+        if not self.no_grad:
+            return prediction_
+        prediction_ = prediction_.detach().float().cpu().numpy()
+        if return_logits:
+            return prediction_
+        # Rows may not sum to 1 in half precision.
+        return prediction_ / prediction_.sum(axis=1, keepdims=True)
 
     def predict(self, X, return_winning_probability=False, return_prediction_probs=False):
         """Predict class labels."""

@@ -20,6 +20,7 @@ from xgboost import XGBClassifier
 from catboost import CatBoostClassifier
 from tabicl import TabICLClassifier
 from tabpfn import TabPFNClassifier
+from tabpfn.constants import ModelVersion
 
 try:
     from ticl.prediction.tabflex import TabFlex
@@ -283,12 +284,17 @@ class TabICLBaseline:
 class TabPFNV2_5Baseline:
     name = "TabPFNv2.5"
     
-    def __init__(self, random_state: int = 42):
+    def __init__(self, random_state: int = 0):
         self.random_state = random_state
         self.model = None
     
     def fit(self, X: np.ndarray, y: np.ndarray, categorical_feats=None):
-        self.model = TabPFNClassifier(categorical_features_indices=categorical_feats, ignore_pretraining_limits=True)
+        self.model = TabPFNClassifier.create_default_for_version(
+            ModelVersion.V2_5,
+            categorical_features_indices=categorical_feats,
+            ignore_pretraining_limits=True,
+            random_state=self.random_state,
+        )
         self.model.fit(X, y)
         return self
 
@@ -336,7 +342,7 @@ def get_baselines(n_jobs: int = 4, random_state: int = 42):
         XGBoostBaseline(n_jobs=n_jobs, random_state=random_state),
         CatBoostBaseline(n_jobs=n_jobs, random_state=random_state),
         TabICLBaseline(random_state=random_state),
-        TabPFNV2_5Baseline(random_state=random_state),
+        TabPFNV2_5Baseline(),  # Preserve the previous estimator seed (0) independently of the CV seed.
     ]
     if TabFlex is not None:
         baselines.append(TabFlexBaseline(random_state=random_state))

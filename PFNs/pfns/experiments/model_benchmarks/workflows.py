@@ -1,17 +1,22 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+import hashlib
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from pfns.run_logger import configured_checkpoint_path
+
 from .analysis import nested_metric_table_to_long_df
+from .hashing import single_model_hash
 from .io import (
     find_latest_real_world_bundle_for_model,
     merge_model_results,
     run_metadata_matches,
 )
+from .real_world_benchmarks import get_real_world_benchmark_dataset_count
 from .real_world_presets import get_real_world_preset
 
 
@@ -51,10 +56,40 @@ def build_real_world_run_metadata(
         "device": device,
         "batch_size_inference": experiment["batch_size_inference"],
         "n_ensemble_configurations": experiment["n_ensemble_configurations"],
-        "preprocess_transforms": sorted(experiment["preprocess_transforms"]),
+        "preprocess_transforms": list(experiment["preprocess_transforms"]),
         "sample_order_permutation": experiment["sample_order_permutation"],
         "fla_cache_chunk_size": experiment["fla_cache_chunk_size"],
     }
+
+
+def real_world_model_hash(model_name: str, model_config: dict[str, Any], experiment: dict[str, Any]) -> str:
+    """Identify a run, a pinned baseline or the actual weights of a local checkpoint."""
+    config = model_config.copy()
+    if config.get("baseline_name") == "TabPFNv2.5":
+        # Earlier runs used the installed TabPFN default under the same label.
+        config["model_version"] = "v2.5"
+    elif not config.get("baseline_name") and not config.get("wandb_run_id"):
+        path = configured_checkpoint_path(config)
+        with path.open("rb") as file:
+            config["checkpoint_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
+        config.pop("base_path", None)
+        config.pop("checkpoint_name", None)
+    return single_model_hash(model_name=model_name, model_config=config, experiment_payload=experiment)
+
+
+def real_world_results_complete(results: pd.DataFrame, experiment: dict[str, Any]) -> bool:
+    """Require every requested dataset and fold before caching a single model."""
+    if results.empty or not {"dataset", "split"}.issubset(results.columns):
+        return False
+    expected = get_real_world_benchmark_dataset_count(experiment["benchmark"])
+    folds = int(experiment["n_splits"])
+    return (
+        len(results) == expected * folds
+        and results["dataset"].notna().all()
+        and results["dataset"].nunique() == expected
+        and results["split"].isin(range(folds)).all()
+        and not results.duplicated(["dataset", "split"]).any()
+    )
 
 
 def seq_len_bundle_is_compatible(
@@ -107,7 +142,9 @@ def real_world_bundle_is_compatible(
         expected=expected_metadata,
         keys=tuple(expected_metadata.keys()),
     )
-    return bool(has_model and metadata_ok)
+    if not (has_model and metadata_ok):
+        return False
+    return "n_splits" not in expected_metadata or real_world_results_complete(results_df, expected_metadata)
 
 
 def alias_single_model_seq_len_bundle(
@@ -323,7 +360,7 @@ def load_cached_real_world_results_for_preset(
     output_root: str | Path,
     random_state: int = 42,
 ) -> tuple[pd.DataFrame, list[str]]:
-    """Load compatible cached real-world results for one preset and model list."""
+    """When given a model mapping, also match the checkpoint and evaluation overrides."""
     preset = get_real_world_preset(preset_name)
     experiment = {**preset["experiment"], "random_state": random_state}
     expected_metadata = build_real_world_run_metadata(
@@ -334,10 +371,14 @@ def load_cached_real_world_results_for_preset(
     bundles_by_model: dict[str, dict[str, Any]] = {}
     missing_models: list[str] = []
     for model_name in model_names:
+        metadata = expected_metadata
+        if isinstance(model_names, Mapping):
+            model_hash = real_world_model_hash(model_name, model_names[model_name], experiment)
+            metadata = {**expected_metadata, "model_hash": model_hash}
         bundle_path, bundle = find_latest_real_world_bundle_for_model(
             model_name,
             output_root=output_root,
-            expected_metadata=expected_metadata,
+            expected_metadata=metadata,
         )
         if bundle is None:
             missing_models.append(model_name)

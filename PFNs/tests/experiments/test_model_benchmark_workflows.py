@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 import torch
+from sklearn.base import clone, is_classifier
 
 from configs.fla.fla_config import get_config
 from pfns import run_evaluation_cli
@@ -20,6 +21,7 @@ from pfns.experiments.model_benchmarks.workflows import (
     load_cached_real_world_results_for_preset,
     merge_seq_len_model_results,
     real_world_bundle_is_compatible,
+    real_world_model_hash,
     seq_len_bundle_is_compatible,
     single_model_seq_len_result_from_bundle,
 )
@@ -57,6 +59,15 @@ def test_deltanet_eval_only_decay_in_both_benchmarks(tmp_path, monkeypatch, fina
     changed = TabPFNClassifier(base_path=tmp_path, device="cpu", deltanet_beta_decay="online_inverse")
     assert original.model.transformer_layers.deltanet_beta_decay == "none"
     assert changed.model.transformer_layers.deltanet_beta_decay == "online_inverse"
+    chunked = TabPFNClassifier(base_path=tmp_path, device="cpu", fla_cache_chunk_size=64)
+    assert chunked.model.transformer_layers.cache_chunk_size == 64
+    assert original.model.transformer_layers.cache_chunk_size is None
+
+    estimator = clone(original)
+    assert is_classifier(estimator)
+    X, y = [[0], [1]], [0, 1]
+    estimator.fit(X, y, categorical_feats=[0])
+    assert estimator.fit(X, y).categorical_feats == ()
 
 
 def test_build_seq_len_run_metadata():
@@ -82,7 +93,7 @@ def test_build_seq_len_run_metadata():
     }
 
 
-def test_build_real_world_run_metadata_sorts_transforms():
+def test_build_real_world_run_metadata_preserves_transform_order():
     experiment = {
         "benchmark": "opencc",
         "max_samples": 1000,
@@ -96,40 +107,45 @@ def test_build_real_world_run_metadata_sorts_transforms():
         "fla_cache_chunk_size": None,
     }
     metadata = build_real_world_run_metadata(experiment=experiment, device="cuda:0")
-    assert metadata["preprocess_transforms"] == ["none", "power", "robust"]
+    assert metadata["preprocess_transforms"] == experiment["preprocess_transforms"]
     assert metadata["device"] == "cuda:0"
 
 
 def test_real_world_cache_requires_matching_split_seed():
     experiment = get_real_world_preset("openml")["experiment"]
+    experiment.update(benchmark="openml_large_dataset", n_splits=2)
     expected = build_real_world_run_metadata(experiment=experiment, device="cpu")
     bundle = {
         "metadata": build_real_world_run_metadata(
             experiment={**experiment, "random_state": 7}, device="cpu"
         ),
-        "dataframes": {"results": pd.DataFrame({"model": ["M1"]})},
+        "dataframes": {"results": pd.DataFrame({"model": "M1", "dataset": "example", "split": [0, 1]})},
     }
-    assert not real_world_bundle_is_compatible(
-        bundle, model_name="M1", expected_metadata=expected
-    )
+    assert real_world_bundle_is_compatible(bundle, model_name="M1", expected_metadata=bundle["metadata"])
+    assert not real_world_bundle_is_compatible(bundle, model_name="M1", expected_metadata=expected)
     del bundle["metadata"]["random_state"]
     assert not real_world_bundle_is_compatible(
         bundle, model_name="M1", expected_metadata=expected
     )
 
 
-def test_preset_tables_load_only_the_requested_seed(tmp_path):
+def test_preset_tables_load_only_the_requested_seed_and_checkpoint(tmp_path):
     experiment = get_real_world_preset("openml")["experiment"]
     experiment["random_state"] = 7
+    models = {"M1": {"base_path": tmp_path}}
+    checkpoint = tmp_path / "checkpoint.pt"
+    checkpoint.write_bytes(b"first")
+    metadata = build_real_world_run_metadata(experiment=experiment, device="cpu")
+    metadata["model_hash"] = real_world_model_hash("M1", models["M1"], experiment)
     results = pd.DataFrame(
         {"model": "M1", "dataset": "example", "split": range(experiment["n_splits"])}
     )
     save_dataframe_bundle(
         bundle_dir=tmp_path / "real_world" / "example_M1",
         dataframes={"results": results, "summary": None, "per_dataset": None},
-        run_metadata=build_real_world_run_metadata(experiment=experiment, device="cpu"),
+        run_metadata=metadata,
     )
-    kwargs = dict(model_names=["M1"], device="cpu", output_root=tmp_path)
+    kwargs = dict(model_names=models, device="cpu", output_root=tmp_path)
     _, missing = load_cached_real_world_results_for_preset("openml", **kwargs)
     assert missing == ["M1"]
     loaded, missing = load_cached_real_world_results_for_preset(
@@ -137,6 +153,9 @@ def test_preset_tables_load_only_the_requested_seed(tmp_path):
     )
     assert not missing
     pd.testing.assert_frame_equal(loaded, results)
+    checkpoint.write_bytes(b"second")
+    _, missing = load_cached_real_world_results_for_preset("openml", random_state=7, **kwargs)
+    assert missing == ["M1"]
 
 
 def test_seq_len_bundle_compatibility_and_extract_single_model():

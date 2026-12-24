@@ -8,7 +8,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from pfns.experiments.model_benchmarks.hashing import single_model_hash
 from pfns.experiments.model_benchmarks.io import (
     REAL_WORLD_BUNDLE_KEYS,
     REAL_WORLD_METADATA_FILE,
@@ -45,6 +44,8 @@ from pfns.experiments.model_benchmarks.workflows import (
     alias_real_world_dataframe_bundle,
     build_real_world_run_metadata,
     real_world_bundle_is_compatible,
+    real_world_model_hash,
+    real_world_results_complete,
 )
 from pfns.run_evaluation_cli import (
     BENCHMARK_CHOICES,
@@ -86,10 +87,13 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--experiment-preset",
         dest="preset",
         type=_parse_real_world_preset,
-        default=DEFAULT_REAL_WORLD_PRESET,
     )
+    preset_parser.add_argument("--benchmark", default="")
     preset_args, _ = preset_parser.parse_known_args(argv)
-    preset_defaults = get_real_world_preset(preset_args.preset)
+    preset = preset_args.preset or (
+        "tabarena" if preset_args.benchmark.startswith("tabarena") else DEFAULT_REAL_WORLD_PRESET
+    )
+    preset_defaults = get_real_world_preset(preset)
     experiment_defaults = preset_defaults["experiment"]
     wandb_defaults = BASE_WANDB | preset_defaults["wandb"]
 
@@ -103,9 +107,9 @@ def parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
         dest="preset",
         type=_parse_real_world_preset,
         choices=REAL_WORLD_PRESET_CHOICES,
-        default=preset_args.preset,
+        default=preset,
         help=(
-            "Preset controlling experiment and W&B defaults. "
+            "Preset controlling experiment and W&B defaults. Follows --benchmark if not set. "
             "Accepts 'openml', 'tabarena', or the full experiment names."
         ),
     )
@@ -274,6 +278,13 @@ def _resolve_selected_models(args: argparse.Namespace) -> dict[str, dict[str, An
     else:
         selected = get_all_models()
 
+    subsampled = [name for name, config in selected.items() if config.get("subsample_dataset_size")]
+    if subsampled and args.models:
+        raise ValueError(f"Subsampling is only supported for synthetic datasets: {subsampled}")
+    if subsampled:
+        print(f"Subsampling is currently only supported for synthetic datasets. Skipping: {subsampled}")
+        selected = {name: config for name, config in selected.items() if name not in subsampled}
+
     baseline_candidates: dict[str, dict[str, Any]] = {}
     if args.include_baselines:
         baseline_candidates.update(get_baseline_models())
@@ -350,6 +361,8 @@ def main() -> None:
             "Excluded oracle models: "
             f"{num_models_before_filter - len(all_models_to_compare)}"
         )
+    if not all_models_to_compare:
+        raise SystemExit("No supported real-world models selected.")
     all_model_items = list(all_models_to_compare.items())
     models_to_compare = dict(all_model_items[args.run_index::args.num_runs])
     if not models_to_compare:
@@ -380,11 +393,8 @@ def main() -> None:
 
     completed = 0
     for model_name, model_config in models_to_compare.items():
-        model_hash = single_model_hash(
-            model_name=model_name,
-            model_config=model_config,
-            experiment_payload=experiment,
-        )
+        model_hash = real_world_model_hash(model_name, model_config, experiment)
+        model_metadata = {**expected_real_metadata, "model_hash": model_hash}
         model_artifact_name = make_model_artifact_name(
             base_artifact_name=wandb_cfg["artifact_name_real_eval"],
             model_name=model_name,
@@ -441,7 +451,7 @@ def main() -> None:
                         dataframes=cached_dataframes,
                         bundle_dir=model_bundle_path,
                         experiment=experiment,
-                        run_metadata=expected_real_metadata,
+                        run_metadata=model_metadata,
                     )
                     if source_labels:
                         print(
@@ -468,8 +478,13 @@ def main() -> None:
             verbose=args.verbose,
         )
 
-        if results.empty:
-            print(f"Warning: No results for model {model_name}, skipping saving and upload.")
+        if not real_world_results_complete(results, experiment):
+            print(f"Incomplete results for {model_name}. Skipping cache and upload.")
+            if not results.empty:
+                partial = make_bundle_path(output_root / "partial", sanitize_wandb_artifact_component(model_name))
+                partial.mkdir(parents=True, exist_ok=True)
+                results.assign(model=model_name).to_csv(partial / "results.csv", index=False)
+                print(f"Partial results saved to {partial}")
             continue
 
         results = results.copy()
@@ -490,7 +505,7 @@ def main() -> None:
             },
             bundle_dir=model_bundle_path,
             experiment=experiment,
-            run_metadata=expected_real_metadata,
+            run_metadata=model_metadata,
         )
         print(f"Saved real-world bundle for {model_name}: {model_bundle_path}")
 
@@ -509,7 +524,7 @@ def main() -> None:
                     "model_name": model_name,
                     "model_config": model_config,
                     "model_hash": model_hash,
-                    "run_metadata": expected_real_metadata,
+                    "run_metadata": model_metadata,
                 },
                 run_mode=wandb_cfg["mode"],
                 job_type="real_world_bundle_upload",
@@ -519,8 +534,9 @@ def main() -> None:
 
         completed += 1
 
-    print("\nReal-world evaluation completed.")
     print(f"Finished models: {completed}/{len(models_to_compare)}")
+    if completed != len(models_to_compare):
+        raise SystemExit("Real-world evaluation incomplete. See the failed models above.")
 
 
 if __name__ == "__main__":

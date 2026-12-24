@@ -23,7 +23,9 @@ def _build_stratified_splits(
     return [(train_idx, test_idx) for train_idx, test_idx in cv.split(X, y)]
 
 
-def _normalize_probabilities(y_proba: np.ndarray, *, n_classes: int) -> np.ndarray:
+def _normalize_probabilities(
+    y_proba: np.ndarray, *, n_classes: int, already_normalized: bool = False
+) -> np.ndarray:
     probs = np.asarray(y_proba, dtype=np.float32)
     if probs.ndim != 2 or probs.shape[1] != n_classes:
         raise ValueError(
@@ -41,8 +43,8 @@ def _normalize_probabilities(y_proba: np.ndarray, *, n_classes: int) -> np.ndarr
     if not np.all(valid_rows):
         raise ValueError("Model returned probabilities with non-positive row sums.")
 
-    probs /= row_sums
-    return probs
+    # Renormalizing float32 probabilities can break ties in ROC-AUC.
+    return probs if already_normalized else probs / row_sums
 
 
 def _compute_roc_auc(
@@ -100,6 +102,7 @@ def evaluate_model(
 
     results: list[dict[str, Any]] = []
     dataset_num_rows = int(X.shape[0])
+    is_tabpfn = model.__class__.__name__ == "TabPFNClassifier"
     
     for train_idx, test_idx in splits:
         start = time.time()
@@ -110,7 +113,7 @@ def evaluate_model(
         fit_time = time.time() - start
         
         start = time.time()
-        if model.__class__.__name__ == "TabPFNClassifier":
+        if is_tabpfn:
             y_pred, y_proba = model.predict(X[test_idx], return_prediction_probs=True)
         else:
             y_pred = model.predict(X[test_idx])
@@ -119,8 +122,7 @@ def evaluate_model(
         
         acc = accuracy_score(y[test_idx], y_pred)
         
-        y_proba = y_proba.astype(np.float32) # Renorm to float32 as with fp16 auc calculation is unstable (probs. deviate from 1.0)
-        y_proba = _normalize_probabilities(y_proba, n_classes=total_classes)
+        y_proba = _normalize_probabilities(y_proba, n_classes=total_classes, already_normalized=is_tabpfn)
         
         auc = _compute_roc_auc(y[test_idx], y_proba, labels=all_labels)
         ll = log_loss(
@@ -331,8 +333,9 @@ def evaluate_on_openml(
             continue
 
         all_results.extend(dataset_results)
-    
-    if not all_results:
-        return pd.DataFrame()
 
-    return pd.DataFrame(all_results)
+    results = pd.DataFrame(all_results)
+    completed = results["dataset"].nunique() if not results.empty else 0
+    if completed < len(dataset_ids):
+        print(f"Warning: evaluated {completed}/{len(dataset_ids)} requested datasets. Results are incomplete.")
+    return results

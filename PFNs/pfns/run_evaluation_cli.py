@@ -85,6 +85,9 @@ def run_evaluation(
     if device is None:
         device = get_default_device()
 
+    if model_config.get("subsample_dataset_size"):
+        raise ValueError("Subsampling is currently only supported for synthetic datasets.")
+
     dataset_ids = get_real_world_benchmark_dataset_ids(benchmark)
 
     resolved_runner = runner or model_config.get("runner")
@@ -417,7 +420,7 @@ def main():
     parser.add_argument("--n_splits", type=int, default=5, help="Number of cross-validation splits")
     parser.add_argument("--output", type=str, default=None, help="CSV file for the results; if not set, results are only printed")
     parser.add_argument("--n_jobs", type=int, default=4, help="Number of CPU cores for baseline models (RF, XGBoost)")
-    parser.add_argument("--batch_size_inference", type=int, default=32, help="Batch size for TabPFN inference. Lower values reduce memory usage without affecting accuracy")
+    parser.add_argument("--batch_size_inference", type=int, default=32, help="Batch size for batched TabPFN inference")
     parser.add_argument("--n_ensemble_configurations", type=int, default=32, help="Number of ensemble configurations for TabPFN")
     parser.add_argument("--preprocess_transforms", type=str, nargs='+', default=["none", "power", "robust"], help="Preprocessing transforms to ensemble over for TabPFN")
     parser.add_argument("--sample_order_permutation", action="store_true", help="Permute training sample order for each ensemble configuration")
@@ -448,9 +451,11 @@ def main():
         fla_cache_chunk_size=args.fla_cache_chunk_size,
     )
 
+    if results.empty:
+        raise SystemExit("Evaluation failed: no datasets produced results.")
     print_results_summary(results)
 
-    if args.output and not results.empty:
+    if args.output:
         results.to_csv(args.output, index=False)
         print(f"\nDetailed results saved to: {args.output}")
 

@@ -131,6 +131,9 @@ class BaseConfig:
         module_name, class_name = config_type.split(":")
         mod = importlib.import_module(module_name)
         cls = getattr(mod, class_name)
+        # Only build config classes.
+        if not (isinstance(cls, type) and issubclass(cls, BaseConfig)):
+            raise ValueError(f"{config_type!r} is not a config class.")
         allowed_fields = None
         if is_dataclass(cls):
             allowed_fields = {f.name for f in fields(cls)}
