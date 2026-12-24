@@ -12,7 +12,11 @@ from typing_extensions import override
 TORCH_2_ATTENTION_POSSIBLE = torch.__version__ >= "2"
 
 # Grouped-query attention needs PyTorch 2.5 and an Ampere or newer GPU.
-USE_TORCH_2_GQA = torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8
+USE_TORCH_2_GQA = (
+    torch.__version__ >= "2.5"
+    and torch.cuda.is_available()
+    and torch.cuda.get_device_capability()[0] >= 8
+)
 
 # The fused (flash / memory-efficient) CUDA kernels behind
 # `scaled_dot_product_attention` map the batch dimension onto a CUDA grid
