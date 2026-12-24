@@ -9,34 +9,10 @@ from pfns.model.save_peak_memory import support_save_peak_mem_factor
 from torch.utils.checkpoint import checkpoint
 from typing_extensions import override
 
-TORCH_VERSION = torch.__version__.split(".")
+TORCH_2_ATTENTION_POSSIBLE = torch.__version__ >= "2"
 
-TORCH_2_ATTENTION_POSSIBLE = int(TORCH_VERSION[0]) >= 2
-
-def _gqa_is_supported() -> bool: # function copied from  https://github.com/PriorLabs/TabPFN/blob/ac6d961b052cdac5288a6b3be071f7e61029ad09/src/tabpfn/architectures/base/attention/full_attention.py#L25
-    """Check if PyTorch's scaled_dot_product_attention supports enable_gqa parameter.
-
-    This checks whether torch.nn.functional.scaled_dot_product_attention has a
-    kwarg enable_gqa and if we have sufficient NVIDIA compute capability.
-    PyTorch 2.5+ includes enable_gqa support.
-    """
-    if not TORCH_2_ATTENTION_POSSIBLE or not torch.cuda.is_available():
-        return False
-
-    # Check if PyTorch version is 2.5 or higher for enable_gqa support
-    torch_major, torch_minor = int(TORCH_VERSION[0]), int(TORCH_VERSION[1])
-    has_enable_gqa = torch_major > 2 or (torch_major == 2 and torch_minor >= 5)
-
-    if not has_enable_gqa:
-        return False
-
-    # We need compute capability >= 8.0 for efficient GQA
-    device = torch.cuda.current_device()
-    nvidia_compute_capability = torch.cuda.get_device_capability(device)
-    return nvidia_compute_capability[0] >= 8
-
-
-USE_TORCH_2_GQA = _gqa_is_supported()
+# Grouped-query attention needs PyTorch 2.5 and an Ampere or newer GPU.
+USE_TORCH_2_GQA = torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8
 
 # The fused (flash / memory-efficient) CUDA kernels behind
 # `scaled_dot_product_attention` map the batch dimension onto a CUDA grid
