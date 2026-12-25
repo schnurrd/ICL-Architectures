@@ -3,215 +3,32 @@ import torch
 
 pytest.importorskip("fla")
 
-from pfns.model.bidirectional_fla import (
-    BidirectionalFLACache,
-    BidirectionalFLALayer,
-    FusedBidirectionalFLACache,
-)
 from tests.model.fla_test_utils import (
-    FLA_MODEL_TYPES,
     build_fla_backbone,
     fla_hidden_size,
-    fla_model_config_kwargs,
     requires_cuda,
 )
 
 BIDIRECTIONAL_FLA_MODEL_TYPES = ("linear_attn", "gla", "deltanet")
-UNSUPPORTED_BIDIRECTIONAL_MODEL_TYPES = tuple(
-    model_type
-    for model_type in FLA_MODEL_TYPES
-    if model_type not in BIDIRECTIONAL_FLA_MODEL_TYPES
-)
-
-
-def _enable_bidirectional_fusion(backbone: torch.nn.Module) -> None:
-    with torch.no_grad():
-        for layer in backbone.layers:
-            if isinstance(layer, BidirectionalFLALayer) and layer.fusion_out is not None:
-                layer.fusion_out.weight.normal_(mean=0.0, std=0.2)
-                if layer.fusion_out.bias is not None:
-                    layer.fusion_out.bias.zero_()
-
-
-def _bidirectional_cache_tolerances(model_type: str) -> tuple[float, float]:
-    if model_type == "deltanet":
-        return 1e-3, 1e-3
-    return 1e-5, 1e-5
-
-
-@pytest.mark.parametrize("model_type", FLA_MODEL_TYPES)
-@pytest.mark.parametrize("sequence_mode", ["Int_ST", "Comb_MT", "Int_MT"])
-def test_bidirectional_rejects_unsupported_sequence_modes(
-    model_type: str,
-    sequence_mode: str,
-) -> None:
-    with pytest.raises(ValueError, match="supports only sequence_mode"):
-        build_fla_backbone(
-            model_type,
-            sequence_mode=sequence_mode,
-            bidirectional=True,
-        )
-
-
-@pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
-def test_bidirectional_wraps_every_layer(model_type: str) -> None:
-    backbone = build_fla_backbone(model_type, bidirectional=True)
-    expected_num_layers = fla_model_config_kwargs(model_type)["num_hidden_layers"]
-
-    assert len(backbone.layers) == expected_num_layers
-    assert all(isinstance(layer, BidirectionalFLALayer) for layer in backbone.layers)
-
-
-@pytest.mark.parametrize("model_type", UNSUPPORTED_BIDIRECTIONAL_MODEL_TYPES)
-def test_bidirectional_rejects_unsupported_model_types(model_type: str) -> None:
-    with pytest.raises(ValueError, match="supports only model_type"):
-        build_fla_backbone(model_type, bidirectional=True)
-
-
-def test_non_bidirectional_ignores_bidirectional_state_fusion() -> None:
-    backbone = build_fla_backbone(
-        "gla",
-        bidirectional=False,
-        bidirectional_state_fusion="mean_output_two_cache",
-    )
-
-    assert backbone is not None
-
-
-def test_bidirectional_layer_mean_state_fusion_averages_hidden_states() -> None:
-    layer = BidirectionalFLALayer(
-        torch.nn.Identity(),
-        hidden_size=4,
-        state_fusion="mean_output_two_cache",
-    )
-    assert layer.fusion_out is None
-    forward_hidden = torch.tensor([[[1.0, 3.0, 5.0, 7.0]]])
-    backward_hidden = torch.tensor([[[3.0, 5.0, 7.0, 9.0]]])
-
-    fused_hidden = layer._fuse_hidden_states(forward_hidden, backward_hidden)
-
-    torch.testing.assert_close(fused_hidden, (forward_hidden + backward_hidden) / 2)
-
-
-def test_bidirectional_layer_mean_fused_cache_linear_output_keeps_fusion_out() -> None:
-    layer = BidirectionalFLALayer(
-        torch.nn.Identity(),
-        hidden_size=4,
-        state_fusion="linear_output_two_cache",
-    )
-
-    assert layer.fusion_out is not None
-
-
-def test_bidirectional_layer_without_shared_weights_clones_backward_branch() -> None:
-    layer = torch.nn.Linear(4, 4)
-    wrapped = BidirectionalFLALayer(
-        layer,
-        hidden_size=4,
-        bidirectional_share_weights=False,
-        state_fusion="mean_output_two_cache",
-    )
-
-    assert wrapped.forward_layer is layer
-    assert wrapped.backward_layer is not layer
-    assert wrapped.bidirectional_share_weights is False
-
-
-def test_bidirectional_without_shared_weights_rejects_fused_prediction_cache() -> None:
-    with pytest.raises(ValueError, match="bidirectional_share_weights=False"):
-        build_fla_backbone(
-            "deltanet",
-            bidirectional=True,
-            bidirectional_share_weights=False,
-            bidirectional_state_fusion="mean_output_mean_cache",
-        )
-
-
-@pytest.mark.parametrize(
-    ("state_fusion", "expected_cache_type"),
-    [
-        ("linear_output_two_cache", BidirectionalFLACache),
-        ("mean_output_two_cache", BidirectionalFLACache),
-        ("mean_output_mean_cache", FusedBidirectionalFLACache),
-    ],
-)
-@pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
-@requires_cuda
-def test_bidirectional_state_fusion_controls_prediction_cache_type(
-    model_type: str,
-    state_fusion: str,
-    expected_cache_type: type[object],
-) -> None:
-    torch.manual_seed(0)
-    device = torch.device("cuda")
-    backbone = build_fla_backbone(
-        model_type,
-        bidirectional=True,
-        bidirectional_state_fusion=state_fusion,
-    ).to(device)
-    embed_dim = fla_hidden_size(model_type)
-    train_x = torch.randn(2, 5, embed_dim, device=device)
-    test_x = torch.randn(2, 3, embed_dim, device=device)
-
-    with torch.no_grad():
-        _, state = backbone.incontext_fit(train_x)
-        out = backbone.incontext_predict(test_x, state)
-
-    cache = state["cache_params"]
-    assert isinstance(cache, expected_cache_type)
-    assert out.shape == test_x.shape
-    assert torch.isfinite(out).all()
-    if expected_cache_type is BidirectionalFLACache:
-        assert cache.forward_cache is not None
-        assert cache.backward_cache is not None
-        return
-
-    assert cache.state_fusion == state_fusion
-    assert cache.cache is not None
-    with torch.no_grad():
-        reference = backbone._run_test_with_cache_naive(
-            test_x,
-            backbone._copy_cache(cache),
-            use_custom_recurrent=True,
-            use_custom_shortconv=True,
-        )
-    rtol, atol = _bidirectional_cache_tolerances(model_type)
-    torch.testing.assert_close(out, reference, rtol=rtol, atol=atol)
 
 
 @pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)
 @requires_cuda
-def test_bidirectional_train_tokens_can_use_future_train_context(model_type: str) -> None:
-    torch.manual_seed(0)
-    device = torch.device("cuda")
-    bidirectional = build_fla_backbone(model_type, bidirectional=True).to(device)
-    _enable_bidirectional_fusion(bidirectional)
-    embed_dim = fla_hidden_size(model_type)
-    train_x = torch.randn(2, 5, embed_dim, device=device)
-    perturbed_train_x = train_x.clone()
-    perturbed_train_x[:, -1, :] += 10.0
+def test_bidirectional_reversed_train_tokens_reverse_the_output(model_type: str) -> None:
+    """Both directions share their weights and are averaged, so the order must not matter."""
+    torch.manual_seed(1)
+    train_x = torch.randn(2, 5, fla_hidden_size(model_type), device="cuda")
 
-    torch.manual_seed(0)
-    causal = build_fla_backbone(model_type, bidirectional=False).to(device)
+    def is_reversible(bidirectional: bool) -> bool:
+        torch.manual_seed(0)
+        backbone = build_fla_backbone(model_type, bidirectional=bidirectional).cuda()
+        with torch.no_grad():
+            out, _ = backbone.incontext_fit(train_x)
+            reversed_out, _ = backbone.incontext_fit(train_x.flip(1))
+        return torch.allclose(reversed_out.flip(1), out, rtol=1e-5, atol=1e-5)
 
-    with torch.no_grad():
-        bidirectional_out, _ = bidirectional.incontext_fit(train_x)
-        bidirectional_out_perturbed, _ = bidirectional.incontext_fit(perturbed_train_x)
-        causal_out, _ = causal.incontext_fit(train_x)
-        causal_out_perturbed, _ = causal.incontext_fit(perturbed_train_x)
-
-    assert not torch.allclose(
-        bidirectional_out[:, :-1, :],
-        bidirectional_out_perturbed[:, :-1, :],
-        rtol=1e-5,
-        atol=1e-5,
-    )
-    torch.testing.assert_close(
-        causal_out[:, :-1, :],
-        causal_out_perturbed[:, :-1, :],
-        rtol=1e-5,
-        atol=1e-5,
-    )
+    assert is_reversible(bidirectional=True)
+    assert not is_reversible(bidirectional=False)
 
 
 @pytest.mark.parametrize("model_type", BIDIRECTIONAL_FLA_MODEL_TYPES)

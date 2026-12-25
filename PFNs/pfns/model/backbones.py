@@ -5,7 +5,6 @@ different backbones that can be used within the ModelConfig.
 """
 from __future__ import annotations
 
-import os
 import typing as tp
 from abc import ABC, abstractmethod
 from contextlib import ExitStack

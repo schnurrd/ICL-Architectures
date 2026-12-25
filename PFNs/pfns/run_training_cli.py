@@ -70,7 +70,7 @@ def parse_args():
         "--device",
         type=str,
         default=None,
-        help="Device to use for training (e.g., 'cuda:0', 'cpu', 'mps'). If not specified, will auto-detect cuda, but not mps.",
+        help="Device to use for training (e.g., 'cuda:0', 'cpu', 'mps'). If not specified, uses cuda, then mps, then cpu.",
     )
 
     parser.add_argument(

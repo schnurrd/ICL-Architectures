@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from types import MethodType
 from typing import Any, Literal, Mapping
 
 import matplotlib.pyplot as plt

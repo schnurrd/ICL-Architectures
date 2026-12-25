@@ -7,7 +7,7 @@ import tempfile
 import time
 import typing as tp
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 from torch.amp import autocast, GradScaler
@@ -32,7 +32,7 @@ from .training_utils import (
     resolve_autocast_dtype
 )
 from .debug_spike import log_loss_spike
-from .utils import get_cosine_schedule_with_warmup, init_dist
+from .utils import get_cosine_schedule_with_warmup
 
 
 @dataclass(frozen=True)
@@ -49,10 +49,10 @@ class MainConfig(base_config.BaseConfig):
     epochs: int = 10
     steps_per_epoch: int = 100
     aggregate_k_gradients: int = 1 # for gradient accumulation
-    n_targets_per_input: int = 1
+    n_targets_per_input: int = 1  # how many targets to sample per input during training
     train_mixed_precision: bool = True
     train_mixed_precision_dtype: str | None = "fp16"
-    skip_grad_norm_spike_factor: float = 5.0  # skip step if grad norm > factor * grad_norm_ema
+    skip_grad_norm_spike_factor: float = 5.0  # after warmup, caps the EMA update and tightens clipping in debug mode
 
     # LR Scheduler
     scheduler: str = "cosine_decay"
@@ -113,18 +113,14 @@ def train(
 
     if device is None:
         device = utils.get_default_device()
-    using_dist, rank, device = init_dist(device)
-    print(f"ALL: Using device {device}.")
+    print(f"Using device {device}.")
 
     if logger is None:
         logger = NullRunManager()
-    if rank != 0:
-        logger = NullRunManager()
-        finish_logger = False
     if log_every_n_steps is None:
         log_every_n_steps = c.wandb.log_every_n_steps if c.wandb is not None else 10
     if getattr(logger, "run_id", None) is not None and c.wandb_run_id != logger.run_id:
-        c = c.__class__(**{**c.__dict__, "wandb_run_id": logger.run_id})
+        c = replace(c, wandb_run_id=logger.run_id)
 
     if c.dataloader_class is None:
         actual_dataloader_class = data_loading.StandardDataLoader
@@ -246,18 +242,8 @@ def train(
         data_loader.epoch_count = start_epoch - 1
         test_data_loader.worker_seed_offset = 2**31
 
-    # set this before DDP
     data_loader.model = model
     test_data_loader.model = model
-
-    if using_dist:
-        print("Distributed training")
-        model = torch.nn.parallel.DistributedDataParallel(
-            model,
-            device_ids=[rank],
-            output_device=rank,
-            broadcast_buffers=False,
-        )  # each GPU gets a copy of the model, gradients are synced during backward()
 
     scaler = GradScaler() if c.train_mixed_precision else None
 
@@ -278,8 +264,6 @@ def train(
                     device=device,
                     scaler=scaler,
                     criterion=criterion,
-                    rank=rank,
-                    using_dist=using_dist,
                     training=True,
                     logger=logger,
                     epoch=epoch,
@@ -311,8 +295,6 @@ def train(
                         device=device,
                         scaler=None,
                         criterion=criterion,
-                        rank=rank,
-                        using_dist=using_dist,
                         training=False,
                         logger=None,  # Don't log step-level info for validation
                         epoch=epoch,
@@ -410,7 +392,7 @@ def train(
 
             if scheduler is not None:
                 scheduler.step()
-            if c.train_state_dict_save_path is not None and rank == 0:
+            if c.train_state_dict_save_path is not None:
                 save_checkpoint(
                     model,
                     optimizer,
@@ -425,13 +407,9 @@ def train(
         print("Training interrupted by user.")
         pass
     finally:
-        if rank == 0:  # trivially true for non-parallel training
-            set_model_to(model, optimizer, "eval")
-            if isinstance(model, torch.nn.parallel.DistributedDataParallel):
-                model = model.module
-                data_loader = None
-            if finish_logger:
-                logger.finish()
+        set_model_to(model, optimizer, "eval")
+        if finish_logger:
+            logger.finish()
     return {
         "total_loss": total_loss,
         "model": model.to("cpu"),
@@ -447,8 +425,6 @@ def train_or_evaluate_epoch(
     device: str,
     scaler: GradScaler | None,
     criterion: torch.nn.Module,
-    rank: int,
-    using_dist: bool,
     training: bool = True,
     logger: RunManager | None = None,
     epoch: int = 1,
@@ -478,7 +454,7 @@ def train_or_evaluate_epoch(
 
     tqdm_iter = (
         tqdm(range(len(dl)), desc="Training Epoch")
-        if rank == 0 and c.progress_bar
+        if c.progress_bar
         else None
     )
 
@@ -522,12 +498,6 @@ def train_or_evaluate_epoch(
         if tqdm_iter is not None:
             tqdm_iter.update()
 
-        # only synch gradients once every aggregate_k_gradients steps
-        if using_dist and training and not should_step_after_batch:
-            potentially_no_sync_context = model.no_sync()
-        else:
-            potentially_no_sync_context = nullcontext()
-
         if training:
             potentially_no_grad_context = nullcontext()
         else:
@@ -538,7 +508,7 @@ def train_or_evaluate_epoch(
         else:
             anomaly_detection_context = nullcontext()
 
-        with anomaly_detection_context, potentially_no_sync_context, potentially_no_grad_context:
+        with anomaly_detection_context, potentially_no_grad_context:
             time_to_get_batch = time.time() - before_get_batch
             before_forward = time.time()
             try:
@@ -591,7 +561,6 @@ def train_or_evaluate_epoch(
                             output=output,
                             criterion=criterion,
                             training=training,
-                            rank=rank,
                             train_state_dict_save_path=c.train_state_dict_save_path,
                             spike_save_count=spike_save_count,
                             spike_save_max=c.debug_spike_max_saves,
@@ -820,14 +789,9 @@ def save_checkpoint(
     save_function: tp.Callable | None = None,
 ):
     set_model_to(model, optimizer, "eval")
-    save_model = (
-        model.module
-        if isinstance(model, torch.nn.parallel.DistributedDataParallel)
-        else model
-    )
     print(f"Saving checkpoint to {train_state_dict_save_path} (epoch {epoch})")
     checkpoint = {
-        "model_state_dict": save_model.state_dict(),
+        "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(),
         "epoch": epoch,
         "config": config.to_dict(),

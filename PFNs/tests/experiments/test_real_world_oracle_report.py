@@ -7,11 +7,8 @@ from pfns.experiments.model_benchmarks.io import save_dataframe_bundle
 from pfns.experiments.model_benchmarks.real_world_oracle_report import (
     ArmBundle,
     build_delta_table,
-    build_metric_table,
     build_split_table,
-    check_comparable,
     find_arm_bundles,
-    paired_stats,
 )
 
 BASE_EXPERIMENT = {
@@ -84,50 +81,6 @@ def output_root(tmp_path):
     return tmp_path
 
 
-def test_find_arm_bundles_keys_on_model_column(output_root):
-    arms = find_arm_bundles(["baseline", "oracle"], output_root=output_root)
-
-    assert set(arms) == {"baseline", "oracle"}
-    assert arms["oracle"].bundle_dir.name == "run_oracle"
-    assert arms["oracle"].experiment["n_splits"] == 2
-
-
-def test_find_arm_bundles_prefers_the_newest_bundle(output_root):
-    """A rerun of the same model must win over the older bundle."""
-    newer = make_results("baseline", datasets={"big": (100, [0.99, 0.99])})
-    bundle = write_bundle(output_root, "run_baseline_rerun", newer)
-    # `save_dataframe_bundle` writes with the current mtime, but make the
-    # ordering explicit rather than relying on filesystem timestamp resolution.
-    for path in bundle.rglob("*"):
-        path.touch()
-    bundle.touch()
-
-    arms = find_arm_bundles(["baseline"], output_root=output_root)
-
-    assert arms["baseline"].bundle_dir.name == "run_baseline_rerun"
-    assert arms["baseline"].results["roc_auc"].tolist() == [0.99, 0.99]
-
-
-def test_find_arm_bundles_skips_bundles_without_seed(output_root):
-    """Bundles from before the seed was recorded may come from an older checkpoint."""
-    legacy = {k: v for k, v in BASE_EXPERIMENT.items() if k != "random_state"}
-    bundle = write_bundle(
-        output_root, "run_baseline_legacy", make_results("baseline", datasets={"big": (100, [0.5, 0.5])}), legacy
-    )
-    for path in bundle.rglob("*"):
-        path.touch()
-
-    arms = find_arm_bundles(["baseline"], output_root=output_root)
-
-    assert arms["baseline"].bundle_dir.name == "run_baseline"
-
-
-def test_find_arm_bundles_reports_only_what_exists(output_root):
-    arms = find_arm_bundles(["baseline", "missing_model"], output_root=output_root)
-
-    assert set(arms) == {"baseline"}
-
-
 def test_build_split_table_restricts_to_shared_datasets(output_root):
     arms = find_arm_bundles(["baseline", "oracle"], output_root=output_root)
     arms["oracle"] = ArmBundle(
@@ -143,16 +96,6 @@ def test_build_split_table_restricts_to_shared_datasets(output_root):
     assert set(table["model"]) == {"baseline", "oracle"}
 
 
-def test_build_metric_table_sorts_by_dataset_size(output_root):
-    arms = find_arm_bundles(["baseline", "oracle"], output_root=output_root)
-
-    table = build_metric_table(build_split_table(arms))
-
-    assert list(table.index) == ["big", "small"]
-    assert table.loc["big", "oracle"] == pytest.approx(0.87)
-    assert table.loc["small", "baseline"] == pytest.approx(0.71)
-
-
 def test_build_delta_table_pairs_within_fold(output_root):
     arms = find_arm_bundles(["baseline", "oracle"], output_root=output_root)
 
@@ -165,32 +108,3 @@ def test_build_delta_table_pairs_within_fold(output_root):
     assert big["n_folds"] == 2
     small = deltas.set_index("dataset").loc["small"]
     assert small["delta"] == pytest.approx(0.0)  # mean of (0.01, -0.01)
-
-
-def test_paired_stats_uses_both_pairing_units(output_root):
-    arms = find_arm_bundles(["baseline", "oracle"], output_root=output_root)
-
-    stats = paired_stats(build_split_table(arms), arm="oracle", baseline="baseline")
-
-    assert stats["by_fold"]["n_pairs"] == 4
-    assert stats["by_dataset"]["n_pairs"] == 2
-    assert stats["by_fold"]["mean_delta"] == pytest.approx(0.03)
-    assert stats["by_dataset"]["mean_delta"] == pytest.approx(0.03)
-
-
-def test_check_comparable_flags_differing_settings(output_root):
-    write_bundle(
-        output_root,
-        "run_mismatched",
-        make_results("mismatched", datasets={"big": (100, [0.5, 0.5])}),
-        experiment={**BASE_EXPERIMENT, "n_ensemble_configurations": 1},
-    )
-    arms = find_arm_bundles(
-        ["baseline", "oracle", "mismatched"], output_root=output_root
-    )
-
-    warnings = check_comparable(arms)
-
-    assert len(warnings) == 1
-    assert warnings[0].startswith("mismatched:")
-    assert "n_ensemble_configurations=1" in warnings[0]

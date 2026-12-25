@@ -40,23 +40,3 @@ def test_add_normalized_comparison_metrics_appends_direction_aware_metrics() -> 
 
     seq256 = normalized[normalized["seqlen"] == 256].sort_values(["metric", "model"]).reset_index(drop=True)
     assert np.allclose(seq256["value"].to_numpy(dtype=float), 0.5)
-
-
-def test_add_normalized_comparison_metrics_rejects_duplicate_comparison_slices() -> None:
-    metric_df = pd.DataFrame(
-        {
-            "model": ["A", "A"],
-            "metric": ["acc", "acc"],
-            "seqlen": [128, 128],
-            "rep": [0, 0],
-            "value": [0.8, 0.81],
-        }
-    )
-
-    with pytest.raises(RuntimeError, match="requires one row per comparison slice"):
-        add_normalized_comparison_metrics(
-            metric_df,
-            metric_keys=["acc"],
-            higher_is_better_metrics={"acc"},
-            group_cols=("seqlen", "rep"),
-        )

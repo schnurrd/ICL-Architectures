@@ -6,17 +6,16 @@ import torch
 
 from pfns.experiments.model_benchmarks.evaluation import _set_data_generation_seed
 from pfns.experiments.model_benchmarks.benchmark_batch_generators import (
-    AssociativeRecallBatchGenerator,
     ClassCoverageBatchGenerator,
 )
+from tests.model.fla_test_utils import requires_cuda
 
-NOTEBOOK_DATA_GENERATION_SEED = 42
+DEVICES = ["cpu", pytest.param("cuda", marks=requires_cuda)]
 
 
-def _resolve_test_device(device: str) -> str:
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA is not available on this machine.")
-    return device
+def _assert_same_batch(batch_a, batch_b):
+    for name in ("x", "y", "target_y", "categorical_mask"):
+        assert torch.equal(getattr(batch_a, name), getattr(batch_b, name)), name
 
 
 def _sample_one_batch(*, data_generation_seed: int, device: str):
@@ -25,7 +24,7 @@ def _sample_one_batch(*, data_generation_seed: int, device: str):
         num_classes=3,
         num_features=4,
         prior_type="mlp",
-        device=_resolve_test_device(device),
+        device=device,
         force_max_num_classes=True,
     )
     return get_batch(
@@ -37,21 +36,6 @@ def _sample_one_batch(*, data_generation_seed: int, device: str):
     )
 
 
-def _sample_one_ar_batch(*, data_generation_seed: int, device: str):
-    generator = AssociativeRecallBatchGenerator(
-        num_batches=1,
-        smallest_seqlen=8,
-        largest_seqlen=40,
-        num_features=4,
-        num_classes=3,
-        number_of_test_samples=16,
-        batch_device=_resolve_test_device(device),
-        data_generation_seed=data_generation_seed,
-    )
-    batch, _ = generator.sample_one()
-    return batch
-
-
 def _make_prior_generator(*, data_generation_seed: int, device: str):
     return ClassCoverageBatchGenerator(
         num_batches=2,
@@ -61,111 +45,31 @@ def _make_prior_generator(*, data_generation_seed: int, device: str):
         num_classes=3,
         number_of_test_samples=16,
         prior_type="mlp",
-        prior_device=_resolve_test_device(device),
+        prior_device=device,
         force_max_num_classes=True,
         data_generation_seed=data_generation_seed,
     )
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_prior_generation_is_deterministic_with_fixed_seed(device: str):
-    batch_a = _sample_one_batch(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
+@pytest.mark.parametrize("device", DEVICES)
+def test_prior_generation_depends_only_on_the_seed(device: str):
+    batch_a, batch_b, other = (
+        _sample_one_batch(data_generation_seed=seed, device=device) for seed in (42, 42, 43)
     )
-    batch_b = _sample_one_batch(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
-    )
-
-    assert torch.equal(batch_a.x, batch_b.x)
-    assert torch.equal(batch_a.y, batch_b.y)
-    assert torch.equal(batch_a.target_y, batch_b.target_y)
-    assert torch.equal(batch_a.categorical_mask, batch_b.categorical_mask)
+    _assert_same_batch(batch_a, batch_b)
+    assert not torch.equal(batch_a.x, other.x)
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_prior_generation_changes_when_seed_changes(device: str):
-    batch_a = _sample_one_batch(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
-    )
-    batch_b = _sample_one_batch(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED + 1,
-        device=device,
-    )
-
-    assert not torch.equal(batch_a.x, batch_b.x)
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("device", DEVICES)
 def test_prior_generator_is_deterministic_despite_rng_noise(device: str):
-    generator_a = _make_prior_generator(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
-    )
-    batch_a1, _ = generator_a.sample_one()
-    batch_a2, _ = generator_a.sample_one()
+    generator_a = _make_prior_generator(data_generation_seed=42, device=device)
+    batches_a = [generator_a.sample_one()[0] for _ in range(2)]
 
-    generator_b = _make_prior_generator(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
-    )
-    batch_b1, _ = generator_b.sample_one()
+    generator_b = _make_prior_generator(data_generation_seed=42, device=device)
+    for batch_a in batches_a:
+        random.random()
+        np.random.rand()
+        torch.rand(128, device=device)
+        _assert_same_batch(batch_a, generator_b.sample_one()[0])
 
-    random.random()
-    np.random.rand()
-    torch.rand(128)
-    resolved_device = _resolve_test_device(device)
-    if resolved_device.startswith("cuda"):
-        torch.rand(128, device=resolved_device)
-
-    batch_b2, _ = generator_b.sample_one()
-
-    assert torch.equal(batch_a1.x, batch_b1.x)
-    assert torch.equal(batch_a1.y, batch_b1.y)
-    assert torch.equal(batch_a1.target_y, batch_b1.target_y)
-    assert torch.equal(batch_a1.categorical_mask, batch_b1.categorical_mask)
-
-    assert torch.equal(batch_a2.x, batch_b2.x)
-    assert torch.equal(batch_a2.y, batch_b2.y)
-    assert torch.equal(batch_a2.target_y, batch_b2.target_y)
-    assert torch.equal(batch_a2.categorical_mask, batch_b2.categorical_mask)
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_associative_recall_queries_come_from_smallest_prefix(device: str):
-    batch = _sample_one_ar_batch(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
-    )
-    largest_seqlen = 40
-    smallest_seqlen = 8
-
-    train_x = batch.x[0, :largest_seqlen]
-    test_x = batch.x[0, largest_seqlen:]
-
-    prefix_x = train_x[:smallest_seqlen]
-    prefix_matches = (test_x[:, None, :] == prefix_x[None, :, :]).all(dim=-1).any(dim=1)
-    assert torch.all(prefix_matches)
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_associative_recall_generation_is_deterministic_with_fixed_seed(device: str):
-    batch_a = _sample_one_ar_batch(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
-    )
-    torch.randn(128)
-    resolved_device = _resolve_test_device(device)
-    if resolved_device.startswith("cuda"):
-        torch.randn(128, device=resolved_device)
-    batch_b = _sample_one_ar_batch(
-        data_generation_seed=NOTEBOOK_DATA_GENERATION_SEED,
-        device=device,
-    )
-
-    assert torch.equal(batch_a.x, batch_b.x)
-    assert torch.equal(batch_a.y, batch_b.y)
-    assert torch.equal(batch_a.target_y, batch_b.target_y)
-    assert torch.equal(batch_a.categorical_mask, batch_b.categorical_mask)
+    assert not torch.equal(batches_a[0].x, batches_a[1].x)

@@ -3,16 +3,14 @@ import pathlib
 import random
 import itertools
 
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Optional, Protocol
+from typing import Any, Literal, Optional
 
 import numpy as np
 import torch
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.preprocessing import (
-    LabelEncoder,
     PowerTransformer,
     QuantileTransformer,
     RobustScaler,
@@ -24,9 +22,7 @@ from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
 from pfns.model.backbones import FLABackbone
 from pfns.utils import (
     NOP,
-    normalize_by_used_features_f,
     normalize_data,
-    remove_outliers,
     strip_compiled_state_dict_prefix,
 )
 from pfns.base_config import BaseConfig

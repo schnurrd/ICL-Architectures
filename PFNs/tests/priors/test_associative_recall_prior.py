@@ -1,13 +1,10 @@
 import pytest
 import torch
 
-from pfns.priors.associative_recall import generate_associative_recall_batch, get_batch
+from pfns.priors.associative_recall import get_batch
+from tests.model.fla_test_utils import requires_cuda
 
-
-def _resolve_test_device(device: str) -> str:
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA is not available on this machine.")
-    return device
+DEVICES = ["cpu", pytest.param("cuda", marks=requires_cuda)]
 
 
 def _oracle_accuracy_from_context(batch, single_eval_pos: int) -> float:
@@ -25,33 +22,8 @@ def _oracle_accuracy_from_context(batch, single_eval_pos: int) -> float:
     return float(correct.float().mean().item())
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_generate_associative_recall_batch_shapes(device: str):
-    resolved_device = _resolve_test_device(device)
-    torch.manual_seed(0)
-
-    batch = generate_associative_recall_batch(
-        batch_size=4,
-        largest_seqlen=11,
-        smallest_seqlen=5,
-        num_features=7,
-        num_classes=6,
-        number_of_test_samples=3,
-        batch_device=resolved_device,
-    )
-
-    assert batch.x.shape == (4, 14, 7)
-    assert batch.y.shape == (4, 14)
-    assert batch.target_y.shape == (4, 14)
-    assert batch.y.dtype == torch.float32
-    assert batch.categorical_mask is not None
-    assert batch.categorical_mask.shape == (7,)
-    assert batch.categorical_mask.dtype == torch.bool
-
-
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("device", DEVICES)
 def test_get_batch_oracle_has_perfect_accuracy(device: str):
-    resolved_device = _resolve_test_device(device)
     torch.manual_seed(0)
 
     single_eval_pos = 32
@@ -61,7 +33,7 @@ def test_get_batch_oracle_has_perfect_accuracy(device: str):
         num_features=5,
         single_eval_pos=single_eval_pos,
         max_num_classes=10,
-        batch_device=resolved_device,
+        batch_device=device,
     )
 
     assert batch.x.shape == (8, 48, 5)

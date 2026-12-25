@@ -8,7 +8,6 @@ from typing import Callable, Iterator
 
 import numpy as np
 import torch
-import torch.distributed as dist
 from pfns.batch_shape_sampler import BatchShape
 from pfns.priors.prior import Batch
 from pfns.utils import set_locals_in_self
@@ -22,12 +21,7 @@ def worker_init_fn(worker_id: int, epoch: int, seed_offset: int = 0):
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["MKL_NUM_THREADS"] = "1"
 
-    if dist.is_initialized():
-        rank = dist.get_rank()
-    else:
-        rank = 0
-
-    seed = (seed_offset + worker_id + rank * 100 + epoch * 10000) % (2**32)
+    seed = (seed_offset + worker_id + epoch * 10000) % (2**32)
 
     torch.manual_seed(seed)
     # No need to seed cuda in worker_init_fn if data loading is CPU-only

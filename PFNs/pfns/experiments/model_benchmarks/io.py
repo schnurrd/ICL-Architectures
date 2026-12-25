@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import fields
 import json
 import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -264,27 +265,22 @@ def save_seq_len_batches(
     """Persist a fixed seq-len batch set for later reuse."""
     bundle = Path(bundle_dir)
     bundle.mkdir(parents=True, exist_ok=True)
-    torch.save(
-        {
-            "format": "seq_len_batches_v1",
-            "batches": [
-                {
-                    "batch_type": (
-                        "benchmark_batch"
-                        if isinstance(batch, BenchmarkBatch)
-                        else "batch"
-                    ),
-                    "batch": {
-                        field.name: getattr(batch, field.name)
-                        for field in fields(batch)
-                    },
-                    "data_gen_ms": float(data_gen_ms),
-                }
-                for batch, data_gen_ms in batches
-            ],
-        },
-        bundle / SEQ_LEN_BATCHES_FILE,
-    )
+    payload = {
+        "format": "seq_len_batches_v1",
+        "batches": [
+            {
+                "batch_type": "benchmark_batch" if isinstance(batch, BenchmarkBatch) else "batch",
+                "batch": {field.name: getattr(batch, field.name) for field in fields(batch)},
+                "data_gen_ms": float(data_gen_ms),
+            }
+            for batch, data_gen_ms in batches
+        ],
+    }
+    # Other shards can start reading as soon as batches.pt appears.
+    with tempfile.TemporaryDirectory(dir=bundle) as tmp_dir:
+        tmp_path = Path(tmp_dir) / SEQ_LEN_BATCHES_FILE
+        torch.save(payload, tmp_path)
+        tmp_path.replace(bundle / SEQ_LEN_BATCHES_FILE)
     return bundle
 
 
@@ -601,7 +597,11 @@ def upload_results_bundle_to_wandb(
             type=artifact_type,
             metadata=resolved_metadata,
         )
-        artifact.add_dir(str(bundle))
+        if metadata and metadata.get("bundle_type") == "fixed_seq_len_batches":
+            # A concurrent writer may still have temporary files in this directory.
+            artifact.add_file(str(bundle / SEQ_LEN_BATCHES_FILE))
+        else:
+            artifact.add_dir(str(bundle))
         run.log_artifact(artifact, aliases=[artifact_alias])
 
         return f"{run.entity}/{run.project}/{artifact_name}:{artifact_alias}"

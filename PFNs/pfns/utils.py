@@ -1,8 +1,6 @@
 import argparse
-import datetime
 import itertools
 import math
-import os
 import random
 import re
 from pathlib import Path
@@ -393,77 +391,6 @@ def bool_mask_to_att_mask(mask):
         .masked_fill(mask == 0, float("-inf"))
         .masked_fill(mask == 1, float(0.0))
     )
-
-
-def print_on_master_only(is_master):
-    import builtins as __builtin__
-
-    builtin_print = __builtin__.print
-
-    def print(*args, **kwargs):
-        force = kwargs.pop("force", False)
-        if args and isinstance(args[0], str) and args[0].startswith("ALL"):
-            builtin_print(*args, **kwargs)
-        elif is_master or force:
-            builtin_print(*args, **kwargs)
-
-    __builtin__.print = print
-
-
-def init_dist(device):
-    print("init dist")
-    if "LOCAL_RANK" in os.environ:
-        # launched with torch.distributed.launch or torchrun
-        local_rank = int(os.environ["LOCAL_RANK"]) # per-node (0, ..., # gpus in node -1)
-        rank = int(os.environ.get("RANK", local_rank)) # global rank (all machines: 0, ..., # num gpus)
-        world_size = int(os.environ.get("WORLD_SIZE", torch.cuda.device_count()))  # total number of gpus
-        print(f"torch.distributed.launch and my rank is {rank}, local_rank is {local_rank}, world_size is {world_size}")
-        torch.cuda.set_device(local_rank)
-        torch.distributed.init_process_group(
-            backend="nccl",
-            init_method="env://",
-            timeout=datetime.timedelta(seconds=20),
-            world_size=world_size,
-            rank=rank,
-        )
-        torch.distributed.barrier()  # synchronization point
-        print_on_master_only(rank == 0)
-        print(
-            f"Distributed training on {world_size} GPUs, this is rank {rank}, "
-            "only I can print, but when using print(..., force=True) it will print on all ranks."
-        )
-        return True, rank, f"cuda:{local_rank}"
-    elif "SLURM_PROCID" in os.environ and torch.cuda.device_count() > 1:
-        # this is for multi gpu when starting with submitit
-        assert not device.startswith(
-            "cpu"
-        ), "Cannot use CPU for distributed training with SLURM"
-        rank = int(os.environ["SLURM_PROCID"])
-        os.environ["MASTER_ADDR"] = "localhost"
-        os.environ["MASTER_PORT"] = "12355"
-        torch.cuda.set_device(rank)
-        # os.environ["CUDA_VISIBLE_DEVICES"] = str(rank)
-        print("distributed submitit launch and my rank is", rank)
-        torch.distributed.init_process_group(
-            backend="nccl",
-            init_method="env://",
-            timeout=datetime.timedelta(seconds=20),
-            world_size=torch.cuda.device_count(),
-            rank=rank,
-        )
-        torch.distributed.barrier()
-        print_on_master_only(rank == 0)
-        print(
-            f"Distributed training on {torch.cuda.device_count()} GPUs, this is rank {rank}, "
-            "only I can print, but when using print(..., force=True) it will print on all ranks."
-        )
-
-        return True, rank, f"cuda:{rank}"
-    else:
-        print("Not using distributed")
-        # will not change any of the behavior of print, but allows putting the force=True in the print calls
-        print_on_master_only(True)
-        return False, 0, device
 
 
 # NOP decorator for python with statements (x = NOP(); with x:)

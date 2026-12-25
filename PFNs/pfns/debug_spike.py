@@ -39,7 +39,6 @@ def log_loss_spike(
     output: torch.Tensor,
     criterion: nn.Module,
     training: bool,
-    rank: int,
     train_state_dict_save_path: str | None,
     spike_save_count: int,
     spike_save_max: int,
@@ -90,7 +89,6 @@ def log_loss_spike(
 
     if (
         training
-        and rank == 0
         and train_state_dict_save_path is not None
         and spike_save_count < spike_save_max
     ):

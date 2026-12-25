@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import numpy as np
 import pandas as pd
 import torch
-import pytest
+
 import pfns.evaluation.evaluate as eval_module
 
 
@@ -47,68 +49,29 @@ def test_deterministic_evaluation(monkeypatch):
         _build_dataset("dataset_alpha", 100),
         _build_dataset("dataset_beta", 200),
     ]
-    load_call_count = {"count": 0}
+    load = Mock(return_value=(datasets, pd.DataFrame()))
+    monkeypatch.setattr(eval_module, "load_openml_list", load)
 
-    def fake_load_openml_list(*args, **kwargs):
-        load_call_count["count"] += 1
-        return datasets, pd.DataFrame()
+    def evaluate(**kwargs):
+        a, b = _RecordingDeterministicModel("A"), _RecordingDeterministicModel("B")
+        results = eval_module.evaluate_on_openml(
+            [a, b], [a.name, b.name], dataset_ids=[1, 2], n_splits=3, verbose=False, **kwargs
+        )
+        assert load.call_args.kwargs["random_state"] == kwargs.get("random_state", 42)
+        assert results["dataset"].unique().tolist() == ["dataset_alpha", "dataset_beta"]
+        assert len(results) == 12  # two models, two datasets, three folds
+        assert len(a.fit_history) == len(a.predict_history) == 6
+        assert a.fit_history == b.fit_history
+        assert a.predict_history == b.predict_history
+        for train_ids, test_ids in zip(a.fit_history, a.predict_history, strict=True):
+            assert set(train_ids).isdisjoint(test_ids)
+        columns = ["dataset", "model", "split", "accuracy", "roc_auc", "log_loss", "ece"]
+        return results[columns], a.fit_history, a.predict_history
 
-    monkeypatch.setattr(eval_module, "load_openml_list", fake_load_openml_list)
-
-    model_a_first = _RecordingDeterministicModel(name="ModelA")
-    model_b_first = _RecordingDeterministicModel(name="ModelB")
-    model_a_second = _RecordingDeterministicModel(name="ModelA")
-    model_b_second = _RecordingDeterministicModel(name="ModelB")
-
-    run_kwargs = dict(
-        dataset_ids=[1, 2],
-        max_samples=128,
-        max_features=8,
-        max_classes=2,
-        n_splits=3,
-        verbose=False,
-    )
-
-    first_results = eval_module.evaluate_on_openml(
-        models=[model_a_first, model_b_first],
-        model_names=[model_a_first.name, model_b_first.name],
-        **run_kwargs,
-    )
-    second_results = eval_module.evaluate_on_openml(
-        models=[model_a_second, model_b_second],
-        model_names=[model_a_second.name, model_b_second.name],
-        **run_kwargs,
-    )
-
-    assert load_call_count["count"] == 2
-    assert (
-        first_results["dataset"].drop_duplicates().tolist()
-        == second_results["dataset"].drop_duplicates().tolist()
-    )
-    assert first_results["dataset"].drop_duplicates().tolist() == [
-        "dataset_alpha",
-        "dataset_beta",
-    ]
-
-    pd.testing.assert_frame_equal(
-        first_results[["dataset", "model", "split"]].reset_index(drop=True),
-        second_results[["dataset", "model", "split"]].reset_index(drop=True),
-    )
-    pd.testing.assert_frame_equal(
-        first_results[
-            ["dataset", "model", "split", "accuracy", "roc_auc", "log_loss", "ece"]
-        ].reset_index(drop=True),
-        second_results[
-            ["dataset", "model", "split", "accuracy", "roc_auc", "log_loss", "ece"]
-        ].reset_index(drop=True),
-        check_exact=True,
-    )
-    # Test that models compared in the same run must see identical splits.
-    assert model_a_first.fit_history == model_b_first.fit_history
-    assert model_a_first.predict_history == model_b_first.predict_history
-    assert model_a_second.fit_history == model_b_second.fit_history
-    assert model_a_second.predict_history == model_b_second.predict_history
-
-    # Test stability check across repeated evaluations.
-    assert model_a_first.fit_history == model_a_second.fit_history
-    assert model_a_first.predict_history == model_a_second.predict_history
+    first, train, test = evaluate()
+    repeat, repeat_train, repeat_test = evaluate()
+    pd.testing.assert_frame_equal(first, repeat, check_exact=True)
+    assert (train, test) == (repeat_train, repeat_test)
+    _, _, other_test = evaluate(random_state=7)
+    assert other_test != test
+    assert load.call_count == 3

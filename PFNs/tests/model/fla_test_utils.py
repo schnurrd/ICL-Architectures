@@ -1,28 +1,14 @@
 from __future__ import annotations
 
-import os
-
 import pytest
 import torch
 
 requires_cuda = pytest.mark.skipif(
-    not torch.cuda.is_available(), reason="FLA kernels require CUDA/Triton."
+    not torch.cuda.is_available(), reason="requires CUDA"
 )
 
 
-def _filter_model_types(model_types: tuple[str, ...]) -> tuple[str, ...]:
-    raw_excluded = os.getenv("FLA_EXCLUDE_MODEL_TYPES", "")
-    if not raw_excluded:
-        return model_types
-    excluded = {item.strip() for item in raw_excluded.split(",") if item.strip()}
-    if not excluded:
-        return model_types
-    return tuple(model_type for model_type in model_types if model_type not in excluded)
-
-
-FLA_MODEL_TYPES = _filter_model_types(
-    ("gla", "deltanet", "gated_deltanet", "mamba2", "linear_attn")
-)
+FLA_MODEL_TYPES = ("gla", "deltanet", "gated_deltanet", "mamba2", "linear_attn")
 
 
 def fla_model_config_kwargs(
@@ -36,12 +22,6 @@ def fla_model_config_kwargs(
         num_heads = 2
         num_layers = 2
         intermediate_size = 32 if model_type != "mamba2" else 128
-        state_size = 64 if model_type == "mamba2" else None
-    elif size == "medium":
-        hidden_size = 32 if model_type != "mamba2" else 128
-        num_heads = 4
-        num_layers = 3
-        intermediate_size = 128 if model_type != "mamba2" else 256
         state_size = 64 if model_type == "mamba2" else None
     elif size == "equivalence":
         hidden_size = 32 if model_type != "mamba2" else 64
@@ -125,64 +105,24 @@ def fla_tolerances(
     return default
 
 
-def fla_cache_equivalence_tolerances(model_type: str) -> tuple[float, float]:
-    if model_type in {"deltanet", "gated_deltanet", "mamba2"}:
-        return 1e-4, 1e-4
-    return 1e-6, 1e-6
-
-
 def build_fla_backbone(
     model_type: str,
     *,
     size: str = "small",
     sequence_mode: str = "Comb_ST",
-    cache_chunk_size: int | None = None,
-    state_passing: bool = False,
-    state_passing_dropout: float = 0.1,
-    state_weaving: bool = False,
-    mimetic_init: bool = False,
-    mimetic_init_layer_indices: tuple[int, ...] | list[int] | None = None,
-    mimetic_init_mode: str = "gate_only",
-    bidirectional: bool = False,
-    bidirectional_share_weights: bool = True,
-    bidirectional_state_fusion: str = "mean_output_mean_cache",
-    include_self_term: bool = True,
-    final_state_readout: bool = False,
-    deltanet_beta_decay: str = "none",
-    deltanet_beta_decay_t0: int = 1000,
-    deltanet_beta_decay_tokens_per_step: int = 1,
     train: bool = False,
+    **kwargs: object,
 ) -> torch.nn.Module:
     from pfns.model.backbones import FLABackboneConfig
 
-    kwargs = fla_model_config_kwargs(model_type, size=size)
+    config_kwargs = fla_model_config_kwargs(model_type, size=size)
     config = FLABackboneConfig(
-        model_type=model_type,
-        config_kwargs=kwargs,
-        sequence_mode=sequence_mode,
-        cache_chunk_size=cache_chunk_size,
-        state_passing=state_passing,
-        state_passing_dropout=state_passing_dropout,
-        state_weaving=state_weaving,
-        mimetic_init=mimetic_init,
-        mimetic_init_layer_indices=mimetic_init_layer_indices,
-        mimetic_init_mode=mimetic_init_mode,
-        bidirectional=bidirectional,
-        bidirectional_share_weights=bidirectional_share_weights,
-        bidirectional_state_fusion=bidirectional_state_fusion,
-        include_self_term=bool(include_self_term),
-        final_state_readout=bool(final_state_readout),
-        deltanet_beta_decay=deltanet_beta_decay,
-        deltanet_beta_decay_t0=deltanet_beta_decay_t0,
-        deltanet_beta_decay_tokens_per_step=deltanet_beta_decay_tokens_per_step,
+        model_type=model_type, config_kwargs=config_kwargs, sequence_mode=sequence_mode, **kwargs
     )
-    ninp = int(kwargs["hidden_size"])
-    backbone = config.create_backbone(ninp=ninp, attention_between_features=False)
-    if train:
-        backbone.train()
-    else:
-        backbone.eval()
-    return backbone
+    backbone = config.create_backbone(
+        ninp=int(config_kwargs["hidden_size"]), attention_between_features=False
+    )
+    return backbone.train(train)
 
 
 def fla_hidden_size(model_type: str, *, size: str = "small") -> int:

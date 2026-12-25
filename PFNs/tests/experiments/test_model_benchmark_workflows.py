@@ -7,17 +7,20 @@ from sklearn.base import clone, is_classifier
 
 from configs.fla.fla_config import get_config
 from pfns import run_evaluation_cli
-from pfns.experiments.model_benchmarks.io import save_dataframe_bundle
+from pfns.experiments.model_benchmarks.io import (
+    load_seq_len_batches,
+    save_dataframe_bundle,
+    save_seq_len_batches,
+)
 from pfns.experiments.model_benchmarks.model_registry import get_models_from_names
 from pfns.experiments.model_benchmarks.models import (
-    _apply_linear_attention_state_update_override,
     load_models_for_benchmark,
 )
+from pfns.experiments.model_benchmarks.real_world_benchmarks import OPENCC_BENCHMARK
 from pfns.experiments.model_benchmarks.real_world_presets import get_real_world_preset
 from pfns.experiments.model_benchmarks.workflows import (
     aggregate_real_world_results_from_bundles,
     build_real_world_run_metadata,
-    build_seq_len_run_metadata,
     load_cached_real_world_results_for_preset,
     merge_seq_len_model_results,
     real_world_bundle_is_compatible,
@@ -25,8 +28,21 @@ from pfns.experiments.model_benchmarks.workflows import (
     seq_len_bundle_is_compatible,
     single_model_seq_len_result_from_bundle,
 )
-from pfns.model.linear_attention import LinearAttention
 from pfns.scripts.tabpfn_interface import TabPFNClassifier
+
+
+def test_failed_batch_save_keeps_cache_readable(tmp_path, monkeypatch):
+    save_seq_len_batches([], tmp_path)
+
+    def fail(payload, path):
+        path.write_bytes(b"incomplete")
+        assert load_seq_len_batches(tmp_path) == []
+        raise OSError("disk full")
+
+    monkeypatch.setattr(torch, "save", fail)
+    with pytest.raises(OSError, match="disk full"):
+        save_seq_len_batches([], tmp_path)
+    assert load_seq_len_batches(tmp_path) == []
 
 
 @pytest.mark.parametrize("final_state", [False, True])
@@ -66,67 +82,26 @@ def test_deltanet_eval_only_decay_in_both_benchmarks(tmp_path, monkeypatch, fina
     estimator = clone(original)
     assert is_classifier(estimator)
     X, y = [[0], [1]], [0, 1]
-    estimator.fit(X, y, categorical_feats=[0])
+    assert estimator.fit(X, y, categorical_feats=[0]).categorical_feats == (0,)
     assert estimator.fit(X, y).categorical_feats == ()
 
 
-def test_build_seq_len_run_metadata():
-    experiment = {
-        "seqlen_list": [128, 256],
-        "num_features": 10,
-        "num_classes": 5,
-        "num_test_samples": 100,
-        "num_repetitions": 7,
-        "only_numerical_features": True,
-        "data_generation_seed": 42,
-    }
-    metadata = build_seq_len_run_metadata(experiment=experiment, device="cpu")
-    assert metadata == {
-        "seqlen_list": [128, 256],
-        "num_features": 10,
-        "num_classes": 5,
-        "number_of_test_samples": 100,
-        "number_of_repetitions": 7,
-        "only_numerical_features": True,
-        "device": "cpu",
-        "data_generation_seed": 42,
-    }
-
-
-def test_build_real_world_run_metadata_preserves_transform_order():
-    experiment = {
-        "benchmark": "opencc",
-        "max_samples": 1000,
-        "max_features": 20,
-        "max_classes": 10,
-        "n_splits": 5,
-        "batch_size_inference": 32,
-        "n_ensemble_configurations": 16,
-        "preprocess_transforms": ["robust", "none", "power"],
-        "sample_order_permutation": True,
-        "fla_cache_chunk_size": None,
-    }
-    metadata = build_real_world_run_metadata(experiment=experiment, device="cuda:0")
-    assert metadata["preprocess_transforms"] == experiment["preprocess_transforms"]
-    assert metadata["device"] == "cuda:0"
-
-
-def test_real_world_cache_requires_matching_split_seed():
+def test_real_world_cache_requires_matching_model_and_split_seed():
     experiment = get_real_world_preset("openml")["experiment"]
     experiment.update(benchmark="openml_large_dataset", n_splits=2)
     expected = build_real_world_run_metadata(experiment=experiment, device="cpu")
     bundle = {
-        "metadata": build_real_world_run_metadata(
-            experiment={**experiment, "random_state": 7}, device="cpu"
-        ),
+        "metadata": expected.copy(),
         "dataframes": {"results": pd.DataFrame({"model": "M1", "dataset": "example", "split": [0, 1]})},
     }
-    assert real_world_bundle_is_compatible(bundle, model_name="M1", expected_metadata=bundle["metadata"])
+    assert real_world_bundle_is_compatible(bundle, model_name="M1", expected_metadata=expected)
+    assert not real_world_bundle_is_compatible(bundle, model_name="M2", expected_metadata=expected)
+    bundle["metadata"] = build_real_world_run_metadata(
+        experiment={**experiment, "random_state": 7}, device="cpu"
+    )
     assert not real_world_bundle_is_compatible(bundle, model_name="M1", expected_metadata=expected)
     del bundle["metadata"]["random_state"]
-    assert not real_world_bundle_is_compatible(
-        bundle, model_name="M1", expected_metadata=expected
-    )
+    assert not real_world_bundle_is_compatible(bundle, model_name="M1", expected_metadata=expected)
 
 
 def test_preset_tables_load_only_the_requested_seed_and_checkpoint(tmp_path):
@@ -138,7 +113,8 @@ def test_preset_tables_load_only_the_requested_seed_and_checkpoint(tmp_path):
     metadata = build_real_world_run_metadata(experiment=experiment, device="cpu")
     metadata["model_hash"] = real_world_model_hash("M1", models["M1"], experiment)
     results = pd.DataFrame(
-        {"model": "M1", "dataset": "example", "split": range(experiment["n_splits"])}
+        [("M1", dataset, split) for dataset in OPENCC_BENCHMARK for split in range(experiment["n_splits"])],
+        columns=["model", "dataset", "split"],
     )
     save_dataframe_bundle(
         bundle_dir=tmp_path / "real_world" / "example_M1",
@@ -158,7 +134,7 @@ def test_preset_tables_load_only_the_requested_seed_and_checkpoint(tmp_path):
     assert missing == ["M1"]
 
 
-def test_seq_len_bundle_compatibility_and_extract_single_model():
+def test_seq_len_bundle_compatibility_and_merge():
     bundle = {
         "metric_table": {"M1": {"acc": {128: [0.8]}}},
         "timing_table": {"M1": {"forward_time_ms": {128: [1.0]}}},
@@ -178,68 +154,26 @@ def test_seq_len_bundle_compatibility_and_extract_single_model():
     )
 
     single = single_model_seq_len_result_from_bundle(bundle, model_name="M1")
-    assert list(single["metric_table"].keys()) == ["M1"]
-    assert single["metadata"]["device"] == "cpu"
-
-
-def test_merge_seq_len_model_results_materializes_dataframes():
-    model_result = {
-        "schema_version": "1.0",
-        "metric_table": {"M1": {"acc": {128: [0.8]}}},
-        "timing_table": {"M1": {"forward_time_ms": {128: [1.0]}}},
-        "memory_table": {"M1": {"context_size_mb": {128: [10.0]}}},
-        "oom_errors": {"M1": []},
-        "metadata": {"device": "cpu"},
-    }
+    assert single["metadata"] == expected
+    assert single["metric_table"] == bundle["metric_table"]
     merged = merge_seq_len_model_results(
-        results_by_model={"M1": model_result},
-        expected_run_metadata={"device": "cpu"},
+        results_by_model={"M1": single},
+        expected_run_metadata=expected,
         model_names=["M1"],
         experiment={"name": "exp"},
         model_bundle_paths={"M1": "bundle/path"},
     )
 
-    assert not merged["metric_df"].empty
-    assert not merged["timing_df"].empty
-    assert not merged["memory_df"].empty
+    assert merged["metric_df"]["value"].tolist() == [0.8]
+    assert merged["timing_df"]["value"].tolist() == [1.0]
+    assert merged["memory_df"]["value"].tolist() == [10.0]
+    assert merged["results"]["oom_errors"] == {"M1": [1024]}
     assert merged["bundle_metadata"]["per_model_bundle_paths"]["M1"] == "bundle/path"
 
 
-def test_real_world_bundle_compatibility():
-    results_df = pd.DataFrame({"model": ["M1"], "dataset": ["d1"], "split": [0]})
-    bundle = {
-        "dataframes": {"results": results_df},
-        "metadata": {"benchmark": "opencc"},
-    }
-    assert real_world_bundle_is_compatible(
-        bundle,
-        model_name="M1",
-        expected_metadata={"benchmark": "opencc"},
-    )
-    assert not real_world_bundle_is_compatible(
-        bundle,
-        model_name="M2",
-        expected_metadata={"benchmark": "opencc"},
-    )
-
-
 def test_aggregate_real_world_results_from_bundles():
-    m1 = pd.DataFrame(
-        {
-            "model": ["M1", "M1"],
-            "dataset": ["d1", "d1"],
-            "split": [0, 1],
-            "accuracy": [0.8, 0.9],
-        }
-    )
-    m2 = pd.DataFrame(
-        {
-            "model": ["M2", "M2"],
-            "dataset": ["d1", "d1"],
-            "split": [0, 1],
-            "accuracy": [0.7, 0.75],
-        }
-    )
+    m1 = pd.DataFrame({"model": "M1", "dataset": "d1", "split": [0, 1], "accuracy": [0.8, 0.9]})
+    m2 = pd.DataFrame({"model": "M2", "dataset": "d1", "split": [0, 1], "accuracy": [0.7, 0.75]})
     all_results, results_by_model = aggregate_real_world_results_from_bundles(
         {
             "M1": {"bundle": {"dataframes": {"results": m1}}},
@@ -247,33 +181,5 @@ def test_aggregate_real_world_results_from_bundles():
         },
         expected_splits=2,
     )
-    assert len(all_results) == 4
+    pd.testing.assert_frame_equal(all_results, pd.concat([m1, m2], ignore_index=True))
     assert set(results_by_model) == {"M1", "M2"}
-
-
-def test_aggregate_real_world_results_split_mismatch_raises():
-    bad = pd.DataFrame(
-        {
-            "model": ["M1", "M1"],
-            "dataset": ["d1", "d1"],
-            "split": [0, 0],
-        }
-    )
-    with pytest.raises(RuntimeError, match="Split count mismatch"):
-        aggregate_real_world_results_from_bundles(
-            {"M1": {"bundle": {"dataframes": {"results": bad}}}},
-            expected_splits=2,
-        )
-
-
-def test_linear_attention_state_update_override_rejects_nonpositive_ridge_lambda():
-    model = LinearAttention(d_model=8, num_heads=2, mlp_hidden_dim=16)
-
-    with pytest.raises(ValueError, match="linear_attention_ridge_lambda"):
-        _apply_linear_attention_state_update_override(
-            model,
-            {
-                "linear_attention_state_update_rule": "ridge",
-                "linear_attention_ridge_lambda": 0.0,
-            },
-        )

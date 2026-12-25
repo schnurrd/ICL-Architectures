@@ -99,16 +99,6 @@ def _init_wandb_run(
     )
 
 
-def _is_main_process() -> bool:
-    if "LOCAL_RANK" in os.environ:
-        return os.environ.get("LOCAL_RANK", "0") == "0"
-    if "SLURM_PROCID" in os.environ:
-        return os.environ.get("SLURM_PROCID", "0") == "0"
-    if "RANK" in os.environ:
-        return os.environ.get("RANK", "0") == "0"
-    return True
-
-
 class WandbRunManager:
     def __init__(
         self,
@@ -198,8 +188,6 @@ def create_run_manager(
     run_id: str | None = None,
 ) -> RunManager:
     if wandb_config is None or wandb_config.mode == "disabled":
-        return NullRunManager()
-    if not _is_main_process():
         return NullRunManager()
     return WandbRunManager(wandb_config, full_config=full_config, run_id=run_id)
 

@@ -1,7 +1,4 @@
 # We create a batch shape sampler, that determines the parts of the batch that determine how compute intensive it is.
-# Putting this into one module is important to allow multi-gpu training, as we want to seed the sampling of this shape the same across workers
-# s.t. they all take the same amount of time.
-
 # It includes batch_size, seq_len, num_features, and single_eval_pos.
 
 import math
