@@ -90,7 +90,7 @@ def load_checkpoint_manifest(directory: Path) -> CheckpointManifest:
         if name in checkpoints:
             raise ValueError(f"Duplicate registry key {name!r} in {manifest}.")
         path = directory / filename
-        if path.name != filename or path.resolve().parent != directory:
+        if path.name != filename:
             raise ValueError(f"Expected a local filename for {name} in {manifest}.")
         checkpoints[name] = (path, digest)
     return checkpoints

@@ -24,6 +24,7 @@ from pfns.experiments.model_benchmarks.benchmark_batch_generators import Benchma
 
 from .analysis import long_df_to_nested_metric_table, nested_metric_table_to_long_df
 from .constants import SCHEMA_VERSION
+from .real_world_benchmarks import BENCHMARK_DATASET_COUNTS, has_complete_folds
 
 SEQ_LEN_METADATA_FILE = "metadata.json"
 SEQ_LEN_OOM_FILE = "oom_errors.json"
@@ -403,15 +404,24 @@ def load_compatible_real_world_bundle(
         if results_df.empty or "model" not in results_df.columns:
             return None
 
-        has_model = model_name in set(results_df["model"].astype(str))
+        rows = results_df[results_df["model"].astype(str) == model_name]
         metadata_ok = run_metadata_matches(
             bundle["metadata"],
             expected=expected_metadata,
             keys=tuple(expected_metadata.keys()),
         )
-        if not has_model or not metadata_ok:
+        if rows.empty or not metadata_ok:
             return None
 
+        recorded_rows = bundle["bundle_metadata"].get("row_counts", {}).get("results")
+        if recorded_rows is not None and len(results_df) != recorded_rows:
+            return None
+        if "n_splits" in expected_metadata:
+            if not has_complete_folds(rows, int(expected_metadata["n_splits"])):
+                return None
+            expected_count = BENCHMARK_DATASET_COUNTS.get(expected_metadata.get("benchmark"))
+            if expected_count is not None and rows["dataset"].nunique() != expected_count:
+                return None
         return bundle
     except (FileNotFoundError, json.JSONDecodeError, pd.errors.EmptyDataError, KeyError):
         return None

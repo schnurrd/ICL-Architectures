@@ -127,6 +127,3 @@ def test_linear_fit_matches_chunked_cpu_fit() -> None:
     torch.testing.assert_close(out.cpu(), expected, rtol=1e-2, atol=1e-2)
     for name in expected_state:
         torch.testing.assert_close(state[name].cpu(), expected_state[name], rtol=1e-2, atol=1e-2)
-
-
-# --- regressions ------------------------------------------------------------

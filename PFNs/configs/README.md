@@ -66,6 +66,7 @@ Examples:
   - Pair: range, e.g. `(30, 90)` means sampled uniformly between 30% and 90%.
 - Stage-level split values in `seq_len_stages` override the global `eval_pos_split_pct` for those epochs.
 - Split percentages must be between 0 and 100, with min `<=` max.
+- Leave at least 64 context rows for tabular training and 128 for associative recall.
 
 ### Dynamic batch-size by sequence length
 

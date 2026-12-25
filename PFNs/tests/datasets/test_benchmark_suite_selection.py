@@ -39,6 +39,7 @@ def suite_cache(tmp_path, monkeypatch):
 
 def test_largest_n_is_applied_after_the_other_filters(suite_cache):
     """The 2 largest *among datasets that pass the feature cap*, not overall."""
+    assert tabular_datasets.get_benchmark_suite_dids(suite_id=SUITE_ID, max_features=20) == [5, 10, 30]
     dids = tabular_datasets.get_benchmark_suite_dids(
         suite_id=SUITE_ID, max_features=20, largest_n=2
     )

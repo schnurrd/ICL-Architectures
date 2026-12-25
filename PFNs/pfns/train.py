@@ -89,6 +89,14 @@ class MainConfig(base_config.BaseConfig):
     restart_on_loss_jump: bool = False
 
 
+def require_single_process() -> None:
+    if int(os.environ.get("WORLD_SIZE", 1)) > 1:
+        raise RuntimeError(
+            "Multi-GPU training is not supported: each process would train its own model "
+            "and write the same checkpoint. Start a single process without torchrun."
+        )
+
+
 def train(
     c: MainConfig,
     device: str | None = None,
@@ -103,6 +111,8 @@ def train(
     load_object_function: tp.Callable | None = None,  # defaults to torch.load
     check_path_exists_function: tp.Callable | None = None,  # defaults to os.path.exists
 ):
+    require_single_process()
+
     if reusable_config:
         assert c.from_yaml(c.to_yaml()) == c, (
             "Config is not safe to use, got different config: "
@@ -251,6 +261,8 @@ def train(
     utils.check_compatibility(test_data_loader)
 
     total_loss = float("inf")
+    interrupted = False
+    last_checkpoint = None
     prev_epoch_result = None
     try:
         for epoch in range(start_epoch, c.epochs + 1):
@@ -401,11 +413,12 @@ def train(
                     config=c,
                     save_function=save_object_function,
                 )
+                last_checkpoint = c.train_state_dict_save_path
             prev_epoch_result = epoch_result
 
     except KeyboardInterrupt:
         print("Training interrupted by user.")
-        pass
+        interrupted = True
     finally:
         set_model_to(model, optimizer, "eval")
         if finish_logger:
@@ -414,6 +427,8 @@ def train(
         "total_loss": total_loss,
         "model": model.to("cpu"),
         "total_time": time.time() - total_start_time,
+        "interrupted": interrupted,
+        "last_checkpoint": last_checkpoint,
     }
 
 

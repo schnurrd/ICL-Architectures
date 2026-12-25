@@ -322,6 +322,7 @@ def _build_checkpoint_path(
 def main():
     """Main CLI entry point."""
     args = parse_args()
+    pfns.train.require_single_process()
     config_kwargs = dict(args.config_arg)
     print("Loading configuration...")
     config = load_config_from_python(args.config_file, args.config_index, config_kwargs=config_kwargs)
@@ -432,6 +433,13 @@ def main():
             logger=run_manager,
             finish_logger=False,
         )
+
+        if result["interrupted"]:
+            save_path = result["last_checkpoint"]
+            if save_path is not None:
+                print(f"Last checkpoint: {save_path}")
+                run_manager.save_model(save_path)  # for --continue-from-wandb
+            sys.exit(130)
 
         print("\nTraining completed successfully!")
         print(f"Total training time: {result['total_time']:.2f} seconds")

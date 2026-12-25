@@ -346,4 +346,6 @@ def get_baselines(n_jobs: int = 4, random_state: int = 42):
     ]
     if TabFlex is not None:
         baselines.append(TabFlexBaseline(random_state=random_state))
+    else:
+        warnings.warn("TabFlex is skipped: install ticl (https://github.com/microsoft/ticl) to include it.")
     return baselines

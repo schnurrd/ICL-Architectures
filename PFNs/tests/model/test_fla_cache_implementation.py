@@ -45,18 +45,18 @@ def test_deltanet_beta_decay_cached_test_paths_agree(tokens_per_step: int):
         deltanet_beta_decay="online_inverse",
         deltanet_beta_decay_t0=1,
         deltanet_beta_decay_tokens_per_step=tokens_per_step,
+        cache_chunk_size=2,
     ).to(device)
     embed_dim = fla_hidden_size("deltanet")
     train_x = torch.randn(2, 2, embed_dim, device=device)
     test_x = torch.randn(2, 5, embed_dim, device=device)
 
     with torch.no_grad():
-        _, cache = backbone._run_fla(train_x)
-        assert backbone._beta_decay_steps_in_cache(
-            backbone._cache_seq_length(cache)
-        ) == 2 // tokens_per_step
-        parallel = backbone._run_test_with_cache(test_x, cache)
-        _, cache = backbone._run_fla(train_x)
+        _, state = backbone.incontext_fit(train_x)
+        cache = state["cache_params"]
+        assert backbone._beta_decay_steps_in_cache(backbone._cache_seq_length(cache)) == 2 // tokens_per_step
+        parallel = backbone.incontext_predict(test_x, state)
+        assert backbone._cache_seq_length(cache) == train_x.size(1)
         sequential = backbone._run_test_with_cache_naive(
             test_x, cache, use_custom_recurrent=True, use_custom_shortconv=True
         )
@@ -171,11 +171,7 @@ def test_final_state_readout_kernels_read_native_final_state(layer_name: str, ke
 @requires_cuda
 def test_final_state_readout_eval_test_tokens_are_independent():
     torch.manual_seed(0)
-    backbone = build_fla_backbone(
-        "linear_attn",
-        sequence_mode="Comb_MT",
-        final_state_readout=True,
-    ).to("cuda")
+    backbone = build_fla_backbone("linear_attn", final_state_readout=True).to("cuda")
     backbone.eval()
 
     x = torch.randn(2, 6, 1, fla_hidden_size("linear_attn"), device="cuda")

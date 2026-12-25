@@ -938,6 +938,7 @@ class TabularModel(nn.Module):
                     w.shape[0],
                     (x.shape[2],),  # num_groups indices
                     generator=positional_embedding_rng,
+                    device=x.device,
                 )
             ]  # (num_groups, emsize)
             x += embs[None, None]

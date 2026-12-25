@@ -61,6 +61,8 @@ def test_deltanet_eval_only_decay_in_both_benchmarks(tmp_path, monkeypatch, fina
     del entry["wandb_run_id"]
     entry["base_path"] = str(tmp_path)
     models, _ = load_models_for_benchmark({name: entry}, device="cpu")
+    saved = torch.load(tmp_path / "checkpoint.pt")["model_state_dict"]
+    assert all(torch.equal(v, saved[k]) for k, v in models[name].state_dict().items())
 
     monkeypatch.setattr(TabPFNClassifier, "models_in_memory", {})
     monkeypatch.setattr(run_evaluation_cli, "get_real_world_benchmark_dataset_ids", lambda _: [])
@@ -104,8 +106,9 @@ def test_real_world_cache_requires_matching_model_and_split_seed():
     assert not real_world_bundle_is_compatible(bundle, model_name="M1", expected_metadata=expected)
 
 
-def test_preset_tables_load_only_the_requested_seed_and_checkpoint(tmp_path):
-    experiment = get_real_world_preset("openml")["experiment"]
+@pytest.mark.parametrize("preset,datasets", [("openml", OPENCC_BENCHMARK), ("tabarena", range(38))])
+def test_preset_tables_require_complete_results_for_seed_and_checkpoint(tmp_path, preset, datasets):
+    experiment = get_real_world_preset(preset)["experiment"]
     experiment["random_state"] = 7
     models = {"M1": {"base_path": tmp_path}}
     checkpoint = tmp_path / "checkpoint.pt"
@@ -113,25 +116,31 @@ def test_preset_tables_load_only_the_requested_seed_and_checkpoint(tmp_path):
     metadata = build_real_world_run_metadata(experiment=experiment, device="cpu")
     metadata["model_hash"] = real_world_model_hash("M1", models["M1"], experiment)
     results = pd.DataFrame(
-        [("M1", dataset, split) for dataset in OPENCC_BENCHMARK for split in range(experiment["n_splits"])],
+        [("M1", dataset, split) for dataset in datasets for split in range(experiment["n_splits"])],
         columns=["model", "dataset", "split"],
     )
-    save_dataframe_bundle(
-        bundle_dir=tmp_path / "real_world" / "example_M1",
-        dataframes={"results": results, "summary": None, "per_dataset": None},
-        run_metadata=metadata,
-    )
-    kwargs = dict(model_names=models, device="cpu", output_root=tmp_path)
-    _, missing = load_cached_real_world_results_for_preset("openml", **kwargs)
-    assert missing == ["M1"]
-    loaded, missing = load_cached_real_world_results_for_preset(
-        "openml", random_state=7, **kwargs
-    )
+
+    def save(rows):
+        save_dataframe_bundle(
+            bundle_dir=tmp_path / "real_world" / "example_M1",
+            dataframes={"results": rows, "summary": None, "per_dataset": None},
+            run_metadata=metadata,
+        )
+
+    def load(seed=7):
+        return load_cached_real_world_results_for_preset(
+            preset, model_names=models, device="cpu", output_root=tmp_path, random_state=seed
+        )
+
+    save(results.iloc[:-experiment["n_splits"]])  # one whole dataset missing
+    assert load()[1] == ["M1"]
+    save(results)
+    assert load(42)[1] == ["M1"]
+    loaded, missing = load()
     assert not missing
     pd.testing.assert_frame_equal(loaded, results)
     checkpoint.write_bytes(b"second")
-    _, missing = load_cached_real_world_results_for_preset("openml", random_state=7, **kwargs)
-    assert missing == ["M1"]
+    assert load()[1] == ["M1"]
 
 
 def test_seq_len_bundle_compatibility_and_merge():

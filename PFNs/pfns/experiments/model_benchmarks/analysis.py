@@ -49,12 +49,13 @@ def long_df_to_nested_metric_table(
         return {}
 
     table: dict[str, dict[str, dict[int, list[float]]]] = {}
-    for (model, metric, x), group in df.sort_values(
-        ["model", "metric", x_column, "rep"]
-    ).groupby(["model", "metric", x_column], observed=True):
-        table.setdefault(model, {}).setdefault(metric, {})[int(x)] = group[
-            value_column
-        ].astype(float).tolist()
+    for (model, metric, x), group in df.groupby(["model", "metric", x_column], observed=True):
+        reps = group["rep"]
+        if not pd.api.types.is_integer_dtype(reps) or reps.isna().any() or reps.min() < 0 or not reps.is_unique:
+            raise ValueError(f"Invalid repetition IDs for {model}, {metric}, {x_column}={x}")
+        values = np.full(int(reps.max()) + 1, np.nan)
+        values[reps.to_numpy(dtype=int)] = group[value_column].to_numpy(dtype=float)
+        table.setdefault(model, {}).setdefault(metric, {})[int(x)] = values.tolist()
     return table
 
 

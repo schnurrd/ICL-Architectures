@@ -128,6 +128,14 @@ def run_evaluation(
             f"{resolved_runner!r}. Expected 'tabpfn' or 'baseline'."
         )
 
+    ignored = sorted(
+        key
+        for key in ("make_causal", "make_non_causal")
+        if model_config.get(key)
+    ) + sorted(key for key in model_config if key.startswith("linear_attention_"))
+    if ignored:
+        raise ValueError(f"Real-world evaluation does not support the model options {ignored}.")
+
     TabPFNClassifier.models_in_memory.clear()
     try:
         checkpoint = configured_checkpoint_path(model_config)

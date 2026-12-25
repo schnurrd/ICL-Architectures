@@ -16,7 +16,7 @@ from .io import (
     merge_model_results,
     run_metadata_matches,
 )
-from .real_world_benchmarks import get_real_world_benchmark_dataset_count
+from .real_world_benchmarks import get_real_world_benchmark_dataset_count, has_complete_folds
 from .real_world_presets import get_real_world_preset
 
 
@@ -84,16 +84,8 @@ def real_world_model_hash(model_name: str, model_config: dict[str, Any], experim
 
 def real_world_results_complete(results: pd.DataFrame, experiment: dict[str, Any]) -> bool:
     """Require every requested dataset and fold before caching a single model."""
-    if results.empty or not {"dataset", "split"}.issubset(results.columns):
-        return False
-    expected = get_real_world_benchmark_dataset_count(experiment["benchmark"])
-    folds = int(experiment["n_splits"])
-    return (
-        len(results) == expected * folds
-        and results["dataset"].notna().all()
-        and results["dataset"].nunique() == expected
-        and results["split"].isin(range(folds)).all()
-        and not results.duplicated(["dataset", "split"]).any()
+    return has_complete_folds(results, int(experiment["n_splits"])) and (
+        results["dataset"].nunique() == get_real_world_benchmark_dataset_count(experiment["benchmark"])
     )
 
 
@@ -341,18 +333,9 @@ def aggregate_real_world_results_from_bundles(
             f"dataset set. Details: {details}"
         )
 
-    split_counts = all_results.groupby(["model", "dataset"])["split"].nunique()
-    bad_split_counts = split_counts[split_counts != int(expected_splits)]
-    if not bad_split_counts.empty:
-        details = ", ".join(
-            [
-                f"{model}/{dataset}: {int(count)}"
-                for (model, dataset), count in bad_split_counts.items()
-            ]
-        )
-        raise RuntimeError(
-            f"Split count mismatch detected (expected {int(expected_splits)} per model/dataset): {details}"
-        )
+    for name, results in results_by_model.items():
+        if not has_complete_folds(results, expected_splits):
+            raise RuntimeError(f"Expected splits 0 through {expected_splits - 1} exactly once per dataset for {name}.")
 
     return all_results, results_by_model
 

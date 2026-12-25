@@ -436,6 +436,11 @@ class FLABackboneConfig(BackboneConfig):
                 raise ValueError("final_state_readout does not support bidirectional FLA.")
             if self.state_weaving:
                 raise ValueError("final_state_readout does not support state_weaving.")
+            if self.sequence_mode not in FLA_SPLIT_SEQUENCE_MODES:
+                raise ValueError(
+                    "final_state_readout does not support multi-target sequence modes: "
+                    "training would read every target from a state that already holds it."
+                )
         if self.deltanet_beta_decay not in DELTANET_BETA_DECAY_MODES:
             raise ValueError(
                 "deltanet_beta_decay must be one of "
@@ -450,6 +455,8 @@ class FLABackboneConfig(BackboneConfig):
                 raise ValueError("deltanet_beta_decay does not support bidirectional FLA.")
             if self.state_passing:
                 raise ValueError("deltanet_beta_decay does not support state_passing.")
+            if self.state_weaving:
+                raise ValueError("deltanet_beta_decay does not support state_weaving.")
             if self.deltanet_beta_decay_t0 <= 0:
                 raise ValueError("deltanet_beta_decay_t0 must be > 0.")
         if self.deltanet_beta_decay_tokens_per_step < 1:
@@ -790,7 +797,7 @@ class FLABackbone(Backbone):
         **kwargs: tp.Any,
     ) -> torch.Tensor:
         """Run the FLA model on test inputs using cached past key values in parallel."""
-        cache_params = cached_state["cache_params"]
+        cache_params = self._copy_cache(cached_state["cache_params"])
 
         x_batched, shape_info = self._prepare_fla_input(test_x)
         output = self._run_test_with_cache(

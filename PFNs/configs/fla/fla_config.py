@@ -344,7 +344,9 @@ def get_config(
         "deltanet_beta_decay_tokens_per_step": resolved_deltanet_beta_decay_tokens_per_step,
         "mimetic_init": mimetic_init,
         "mimetic_init_mode": mimetic_init_mode,
-        "mimetic_init_layer_indices": mimetic_init_layer_indices,
+        "mimetic_init_layer_indices": (
+            list(mimetic_init_layer_indices) if mimetic_init_layer_indices is not None else None
+        ),
     }
     if cache_chunk_size is not None:
         backbone_kwargs["cache_chunk_size"] = cache_chunk_size

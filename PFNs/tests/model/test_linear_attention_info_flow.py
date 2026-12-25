@@ -83,6 +83,7 @@ def test_linear_attention_causal_matches_prefix_reads_with_scaled_query():
     torch.manual_seed(0)
     layer = _build_layer(
         causal=True,
+        causal_chunk_size=3,
         use_k_sum_normalization=False,
     )
     layer.eval()

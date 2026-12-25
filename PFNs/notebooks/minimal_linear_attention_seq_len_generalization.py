@@ -614,6 +614,7 @@ def plot_sequence_length_results(
         pretrain_boundary=MAX_TRAIN_CONTEXT_LEN,
         model_legend_layout='bottom',
         figsize=(15, 4.8),
+        show=False,
     )
 
 def build_normalized_score_df(results_df: pd.DataFrame) -> pd.DataFrame:
@@ -664,6 +665,7 @@ def plot_normalized_sequence_length_scores(
         pretrain_boundary=MAX_TRAIN_CONTEXT_LEN,
         model_legend_layout='bottom',
         figsize=(15, 4.8),
+        show=False,
     )
 
 

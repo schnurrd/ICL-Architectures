@@ -97,6 +97,7 @@ def resolve_fixed_batches(
         )
     )
     save_seq_len_batches(batches, bundle_dir)
+    del batches  # Release the generated tensors before reloading the CPU copy.
     print(f"Saved fixed batches locally: {bundle_dir}")
 
     if wandb.get("enabled"):
@@ -125,4 +126,4 @@ def resolve_fixed_batches(
         if artifact_ref is not None:
             print(f"Uploaded fixed batch artifact: {artifact_ref}")
 
-    return batches
+    return load_seq_len_batches(bundle_dir)
