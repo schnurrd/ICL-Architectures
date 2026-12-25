@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from pfns import run_evaluation_cli, run_training_cli
@@ -77,3 +78,18 @@ def test_benchmark_rejects_wrong_release_weights(script, tmp_path, monkeypatch):
     with patch("wandb.Api", side_effect=AssertionError("unexpected W&B access")):
         with pytest.raises(ValueError, match="SHA-256 mismatch.*Non_Causal_DeltaNet"):
             runpy.run_path(str(Path(__file__).parents[1] / "notebooks" / script), run_name="__main__")
+
+
+def test_incomplete_real_world_results_are_not_cached(tmp_path, monkeypatch):
+    script = "run_real_world_experiments.py"
+    (tmp_path / "softmax.pt").write_bytes(b"weights")
+    entry = {"registry_key": "equal_params:Transformer_Comb_ST", "file": "softmax.pt",
+             "sha256": hashlib.sha256(b"weights").hexdigest()}
+    (tmp_path / "manifest.json").write_text(json.dumps({"models": [entry]}))
+    results = pd.DataFrame({"dataset": ["example"] * 5, "split": range(5)})
+    monkeypatch.setattr(run_evaluation_cli, "run_real_world_model_from_config", lambda **kwargs: results)
+    monkeypatch.setattr("pfns.utils.build_exp_outputs_path", lambda *args: tmp_path)
+    monkeypatch.setattr(sys, "argv", [script, "--checkpoint-dir", str(tmp_path)])
+    with pytest.raises(SystemExit, match="incomplete"):
+        runpy.run_path(str(Path(__file__).parents[1] / "notebooks" / script), run_name="__main__")
+    assert not (tmp_path / "real_world").exists()

@@ -24,7 +24,7 @@ import wandb
 
 REPO_ROOT = find_project_root(__file__)
 DEFAULT_CHECKPOINT_PREFIX = str(REPO_ROOT / "PFNs" / "models_diff")
-DEFAULT_WANDB_DIR = str(REPO_ROOT / "wandb")
+DEFAULT_WANDB_DIR = str(REPO_ROOT)  # wandb adds its own wandb/ folder
 
 
 def _normalize_wandb_run_path(path: str) -> str | None:
@@ -84,7 +84,7 @@ def parse_args():
         "--checkpoint-save-load-prefix",
         type=str,
         default=DEFAULT_CHECKPOINT_PREFIX,
-        help="Path to save/load checkpoint (and default wandb dir).",
+        help="Directory for the checkpoint folder of each run.",
     )
 
     parser.add_argument(
@@ -192,14 +192,11 @@ def load_config_from_python(
         print(f"Warning: Config file {config_file} doesn't have .py extension")
 
     try:
-        # Load the Python file as a module, creates a ModuleSpec instance
         spec = importlib.util.spec_from_file_location("config_module", config_path)
         if spec is None or spec.loader is None:
             raise ValueError(f"Could not load spec for {config_file}")
 
-        config_module = importlib.util.module_from_spec(
-            spec
-        )  # Creates a new module based on spec
+        config_module = importlib.util.module_from_spec(spec)
 
         # Add the config file's directory to sys.path temporarily
         config_dir = str(config_path.parent.absolute())
@@ -238,7 +235,6 @@ def load_config_from_python(
                 ), "config_index is not 0 but get_config is not defined"
                 config = config_module.config
 
-            # Validate that it is a MainConfig instance
             if not isinstance(config, pfns.train.MainConfig):
                 raise TypeError(
                     f"'config' variable must be a MainConfig instance, got {config.__class__.__name__}"
@@ -248,7 +244,6 @@ def load_config_from_python(
             return config
 
         finally:
-            # Remove the added path
             if path_added:
                 sys.path.remove(config_dir)
 

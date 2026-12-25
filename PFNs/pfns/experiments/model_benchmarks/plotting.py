@@ -14,7 +14,7 @@ import seaborn as sns
 
 from .comparison_analysis import ci95_halfwidth
 from .constants import DEFAULT_COLORS, DEFAULT_LINESTYLES, DEFAULT_MARKERS
-from .model_registry import get_all_models
+from .model_registry import MODEL_FAMILIES, get_all_models, get_models_from_families
 
 PRETRAIN_MAX_X = 1_000.0
 PLOT_FACE_COLOR = "#fbfbfb"
@@ -27,7 +27,7 @@ SPLIT_BOUNDARY_LINESTYLE = "--"
 def _registry_display_name_map() -> dict[str, str]:
     return {
         model_name: str(model_config.get("display_name", model_name))
-        for model_name, model_config in get_all_models().items()
+        for model_name, model_config in get_models_from_families(MODEL_FAMILIES).items()
     }
 
 

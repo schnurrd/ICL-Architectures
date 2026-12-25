@@ -15,12 +15,8 @@ from torch import nn
 class ModelConfig(base_config.BaseConfig):
     criterion: CrossEntropyConfig | BarDistributionConfig
     backbone: BackboneConfig = TransformerBackboneConfig()
-    encoder: tp.Optional[encoders.EncoderConfig] = (
-        None  # todo add back in as config, currently only supporting standard encoder
-    )
-    y_encoder: tp.Optional[encoders.EncoderConfig] = (
-        None  # todo add back in as config, currently only supporting standard encoder
-    )
+    encoder: tp.Optional[encoders.EncoderConfig] = None
+    y_encoder: tp.Optional[encoders.EncoderConfig] = None
     style_encoder: tp.Optional[StyleEncoderConfig] = None
     y_style_encoder: tp.Optional[StyleEncoderConfig] = None
     decoder_dict: tp.Dict[str, base_config.BaseTypes] | None = None

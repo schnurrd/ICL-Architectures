@@ -951,8 +951,6 @@ class TabularModel(nn.Module):
                 dtype=x.dtype,
                 generator=positional_embedding_rng,
             )
-            # print(f"beginning of rand_vecs_for_subspace:")
-            # print(rand_vecs_for_subspace[:, 0])
             embs = self.feature_positional_embedding_embeddings(
                 rand_vecs_for_subspace
             )  # (num_groups, emsize)

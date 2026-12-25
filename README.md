@@ -35,7 +35,7 @@ python PFNs/notebooks/run_real_world_experiments.py \
     --checkpoint-dir exp_outputs/checkpoints-v1.0.0 --models deltanet-final-state-decay.pt
 ```
 
-`run_synthetic_seq_len_experiments.py` takes the same two options. Omit `--models` to run all 11 models. For TabArena, pass `--preset tabarena` to `run_real_world_experiments.py`. With `--checkpoint-dir`, neither script needs W&B access.
+`run_synthetic_seq_len_experiments.py` takes the same two options. To run all 11 models, download all of them and omit `--models`. For TabArena, pass `--preset tabarena` to `run_real_world_experiments.py`. With `--checkpoint-dir`, neither script needs W&B access.
 
 ## Training
 
@@ -66,9 +66,9 @@ python PFNs/pfns/run_training_cli.py PFNs/configs/fla/fla_config.py \
     --config-index 0
 ```
 
-The first training steps of an FLA model can take a few minutes while Triton compiles and autotunes its kernels; later runs reuse the cache.
+The first training steps of an FLA model can take a few minutes while Triton compiles and autotunes its kernels. Later runs reuse the cache.
 
-All models from the paper are trained with the config files in `PFNs/configs/`. Variants such as final-state readout, the write-rate decay, the training setup and the mitigation strategies are selected with repeatable `--config-arg KEY=VALUE` arguments, using the arguments of each config's `get_config`. The configs, the arguments of the 11 main models and the curriculum-learning options are described in [PFNs/configs/README.md](PFNs/configs/README.md). Run the script with `--help` for all options, such as resuming from a W&B run with `--continue-from-wandb`.
+See [PFNs/configs/README.md](PFNs/configs/README.md) for training configurations and model-specific arguments. Run the script with `--help` for all options, such as resuming from a W&B run with `--continue-from-wandb`.
 
 W&B logging is on by default and goes to the default entity of the logged-in wandb user. Set `WANDB_ENTITY` to log to a team, set `WANDB_MODE=offline` to sync later with `wandb sync`, or pass `--no-wandb` to train without a wandb account.
 
@@ -81,13 +81,12 @@ python PFNs/pfns/run_evaluation_cli.py \
     --model_path PFNs/models_diff/transformer_config_0_no_seed_default \
     --benchmark opencc \
     --n_splits 5 \
-    --output results.csv \
-    --batch_size_inference 16
+    --output results.csv
 ```
 
 This `--model_path` matches the transformer training example above. If wandb is enabled, replace `default` with the wandb run ID printed by the training command. With `--wandb_run_id`, the checkpoint is cached per run and downloaded again only when the W&B artifact is newer.
 
-Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`, `tabarena_full`, `tabarena_medium` and `tabarena_largest_5`. Run the script with `--help` for all options. By default, the script limits each dataset to 1,000 rows. To use all rows in the paper’s TabArena datasets, pass `--benchmark tabarena_full --max_samples 1000000`.
+Available benchmarks are `opencc` (30 OpenML-CC18 datasets, default), `openml_large_dataset`, `tabarena_full`, `tabarena_medium` and `tabarena_largest_5`. Run the script with `--help` for all options. By default, the script limits each dataset to 1,000 rows, 20 features and 10 classes. To use all TabArena rows, pass `--benchmark tabarena_full --max_samples 1000000`. For the paper's evaluation settings, use `run_real_world_experiments.py`.
 
 ## Reproducing the paper
 
@@ -97,11 +96,11 @@ Available benchmarks are `opencc` (OpenML-CC18, default), `openml_large_dataset`
 - [Sequence-length hidden-state debugging](PFNs/notebooks/seq_len_hidden_state_debug.ipynb)
 - [DeltaNet effective write rates](PFNs/notebooks/deltanet_effective_beta_plots.ipynb)
 
-The benchmarks themselves are run with [run_synthetic_seq_len_experiments.py](PFNs/notebooks/run_synthetic_seq_len_experiments.py) and [run_real_world_experiments.py](PFNs/notebooks/run_real_world_experiments.py); [report_oracle_real_data.py](PFNs/notebooks/report_oracle_real_data.py) summarises the hidden-state oracle on the largest TabArena datasets.
+The benchmarks themselves are run with [run_synthetic_seq_len_experiments.py](PFNs/notebooks/run_synthetic_seq_len_experiments.py) and [run_real_world_experiments.py](PFNs/notebooks/run_real_world_experiments.py). [report_oracle_real_data.py](PFNs/notebooks/report_oracle_real_data.py) summarises the hidden-state oracle on the largest TabArena datasets.
 
-Use the [pretrained models](#pretrained-models) for the main comparisons. In the first two notebooks, set `CHECKPOINT_DIR` and `CHECKPOINT_MODELS` in the first code cell. Some figures need additional oracle or ablation runs.
+Use the [pretrained models](#pretrained-models) for the main comparisons. In the first two notebooks, set `CHECKPOINT_DIR` and `CHECKPOINT_MODELS` in the first code cell. Some figures and tables and the last two notebooks need oracle or ablation runs that are not part of the release.
 
-For models you [train yourself](#training), replace `wandb_run_id` in the matching [registry entries](PFNs/pfns/experiments/model_benchmarks/model_registry.py) with `"base_path": "<directory containing checkpoint.pt>"`, pass `--no-wandb` to the scripts and set `"enabled": False` in the notebooks' `WANDB` dictionary.
+For models you [train yourself](#training), replace `wandb_run_id` in the matching [registry entries](PFNs/pfns/experiments/model_benchmarks/model_registry.py) with `"base_path": "<absolute path of the directory containing checkpoint.pt>"`, pass `--no-wandb` to the scripts and set `"enabled": False` in the notebooks' `WANDB` dictionary.
 
 For paired synthetic comparisons across machines, reuse the same `batches.pt` under `exp_outputs/seq_len/fixed_batches/`.
 
@@ -121,7 +120,7 @@ For non-interactive runs, use the [script version](PFNs/notebooks/minimal_linear
 | `PFNs/tests/` | Test suite |
 | `prior-repos/tabpfn-v1-prior/` | TabPFN-v1 prior (submodule) |
 
-The model architecture is described in the [paper](https://arxiv.org/abs/2609.36337); the backbones are implemented in `PFNs/pfns/model/backbones.py`.
+The model architecture is described in the [paper](https://arxiv.org/abs/2609.36337). The backbones are implemented in `PFNs/pfns/model/backbones.py`.
 
 ## Citation
 

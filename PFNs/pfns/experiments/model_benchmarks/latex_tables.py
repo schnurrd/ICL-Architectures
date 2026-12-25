@@ -124,7 +124,7 @@ def insert_latex_midrules_after_data_rows(
     running_total = 0
     for count in row_counts[:-1]:
         running_total += int(count)
-        if running_total > 0:
+        if 0 < running_total < sum(row_counts):
             split_points.add(running_total)
     if not split_points:
         return latex_table
@@ -509,11 +509,9 @@ def sort_models_by_reference_metric(
     reverse = metric_label_higher_is_better(metric_label)
 
     def sort_subset(model_names: list[str]) -> list[str]:
-        return sorted(
-            model_names,
-            key=lambda model: table.loc[model, sort_col],
-            reverse=reverse,
-        )
+        # Models without a score come last.
+        scores = table.loc[model_names, sort_col]
+        return scores.sort_values(ascending=not reverse, kind="stable").index.tolist()
 
     ranked_models = [
         model

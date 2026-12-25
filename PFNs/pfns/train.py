@@ -19,7 +19,7 @@ from .model.model_config import ModelConfig
 from .optimizer import OptimizerConfig
 from .run_logger import NullRunManager, RunManager, WandbConfig
 
-from .priors import data_loading, prior, utils as priors_utils
+from .priors import data_loading, prior
 
 from .training_utils import (
     Metrics,
@@ -47,9 +47,9 @@ class MainConfig(base_config.BaseConfig):
     # Training
     batch_shape_sampler: BatchShapeSamplerConfig # samples num_features and single_eval_pos per batch
     epochs: int = 10
-    steps_per_epoch: int = 100 # number of steps that make up one epoch
+    steps_per_epoch: int = 100
     aggregate_k_gradients: int = 1 # for gradient accumulation
-    n_targets_per_input: int = 1 # how many targets to sample per input during training
+    n_targets_per_input: int = 1
     train_mixed_precision: bool = True
     train_mixed_precision_dtype: str | None = "fp16"
     skip_grad_norm_spike_factor: float = 5.0  # skip step if grad norm > factor * grad_norm_ema
@@ -66,7 +66,7 @@ class MainConfig(base_config.BaseConfig):
     # Validation
     test_priors: tp.List[prior.PriorConfig] | None = None
     validation_period: int | None = None
-    test_steps_per_epoch: int = 200 # number of steps for test data loader per epoch
+    test_steps_per_epoch: int = 200
 
 
     # Logging
@@ -126,7 +126,6 @@ def train(
     if getattr(logger, "run_id", None) is not None and c.wandb_run_id != logger.run_id:
         c = c.__class__(**{**c.__dict__, "wandb_run_id": logger.run_id})
 
-    # Resolve dataloader_class string to actual class
     if c.dataloader_class is None:
         actual_dataloader_class = data_loading.StandardDataLoader
     else:
@@ -150,7 +149,7 @@ def train(
                 "Currently only supporting a single prior. Later this should be a sequence that is called in order by wrapping."
             )
 
-        if len(priors) == 1 and callable(priors[0]):  # Simplistic assumption
+        if len(priors) == 1 and callable(priors[0]):
             get_batch_method_instance = priors[0]
         elif isinstance(priors[0], prior.PriorConfig):
             get_batch_method_instance = priors[0].create_get_batch_method()
@@ -172,20 +171,18 @@ def train(
         current_extra_prior_kwargs_dict["num_workers"] = c.num_workers
 
     data_loader = actual_dataloader_class(
-        get_batch_method=get_batch_method_instance,  # Use the constructed/resolved instance
+        get_batch_method=get_batch_method_instance,
         batch_shape_sampler_function=c.batch_shape_sampler.sample_batch_shape,
         num_steps=c.steps_per_epoch,
-        # device=device,  # Pass the torch device object
         n_targets_per_input=c.n_targets_per_input,
         persistent_workers=True,  # can have persistent workers, as the dataset is counting the epochs itself here
         **current_extra_prior_kwargs_dict,
     )
 
     test_data_loader = actual_dataloader_class(
-        get_batch_method=test_get_batch_method_instance,  # Use the constructed/resolved instance
+        get_batch_method=test_get_batch_method_instance,
         batch_shape_sampler_function=c.batch_shape_sampler.sample_batch_shape,
         num_steps=c.test_steps_per_epoch,
-        # device=device,  # Pass the torch device object
         n_targets_per_input=c.n_targets_per_input,
         persistent_workers=False,  # can't have persistent workers, otherwise the epoch count is not updated
         **current_extra_prior_kwargs_dict,
@@ -205,14 +202,13 @@ def train(
     model.to(device)
 
     if compile:
-        model = torch.compile(model)
+        model.compile()  # keeps the state_dict keys
 
     if hasattr(c.optimizer, "create_optimizer"):
         optimizer = c.optimizer.create_optimizer(model.parameters())
     else:
         raise ValueError("main_config.optimizer must have a 'create_optimizer' method")
 
-    # Resolve scheduler string to function
     if c.scheduler == "cosine_decay":
         scheduler_fn = get_cosine_schedule_with_warmup
     else:
@@ -222,18 +218,18 @@ def train(
     if scheduler_fn is None:
         scheduler = None
     else:
-        scheduler = scheduler_fn(  # todo move warmup epochs into scheduler args, ideally as steps instead!?
+        scheduler = scheduler_fn(
             optimizer,
             c.warmup_epochs,
             c.epochs if c.epochs is not None else 100,
             min_lr=c.min_lr,
         )
 
-    start_epoch = 1  # Default start epoch
+    start_epoch = 1
 
     if not overwrite and should_load_checkpoint(c, check_path_exists_function=check_path_exists_function):
         # load_checkpoint needs the scheduler instance, not the factory
-        start_epoch = load_checkpoint(  # load_checkpoint might return start_epoch
+        start_epoch = load_checkpoint(
             model,
             optimizer,
             scheduler,
@@ -265,7 +261,6 @@ def train(
 
     scaler = GradScaler() if c.train_mixed_precision else None
 
-    # check that everything uses up-to-date APIs
     utils.check_compatibility(data_loader)
     utils.check_compatibility(test_data_loader)
 
@@ -401,11 +396,13 @@ def train(
                     load_checkpoint(
                         model,
                         optimizer,
-                        scheduler,
+                        None,  # the scheduler is already at this epoch
                         c.train_state_dict_save_path,
                         device,
                         load_function=load_object_function,
                     )
+                    if scheduler is not None:
+                        scheduler.step()
                     continue
                 raise ValueError(
                     f"Aborting training due to loss jump: {epoch_result.loss}"
@@ -413,7 +410,6 @@ def train(
 
             if scheduler is not None:
                 scheduler.step()
-            # Save model state dict after each epoch if path is provided (on rank 0)
             if c.train_state_dict_save_path is not None and rank == 0:
                 save_checkpoint(
                     model,
@@ -443,12 +439,11 @@ def train(
     }
 
 
-# we could think about removing c as arg here to make the dep's clearer
 def train_or_evaluate_epoch(
     c: MainConfig,
     model: torch.nn.Module,
     optimizer: torch.optim.Optimizer,
-    dl: priors_utils.DataLoader,
+    dl: torch.utils.data.DataLoader,
     device: str,
     scaler: GradScaler | None,
     criterion: torch.nn.Module,
@@ -556,7 +551,7 @@ def train_or_evaluate_epoch(
                     
                     output = model(
                         x=batch.x.to(device),
-                        y=batch.y.to(device), # batch.y[:, :single_eval_pos].to(device)
+                        y=batch.y.to(device),
                         style=move_style_and_check_shape(batch.style, batch.x, device),
                         y_style=move_y_style_and_check_shape(
                             batch.y_style, batch.y, device
@@ -623,10 +618,9 @@ def train_or_evaluate_epoch(
                     is_spike = grad_norm > c.skip_grad_norm_spike_factor * grad_norm_ema
                     in_warmup = epoch <= c.warmup_epochs
                     
-                    if grad_norm_ema == 0.0:
-                        grad_norm_ema = grad_norm  # initialize ema
-                    
                     if math.isfinite(grad_norm):
+                        if grad_norm_ema == 0.0:
+                            grad_norm_ema = grad_norm
                         GRAD_NORM_DECAY = 0.99
                         
                         updated_grad_norm = grad_norm if in_warmup else min(grad_norm, c.skip_grad_norm_spike_factor * grad_norm_ema)
@@ -653,7 +647,7 @@ def train_or_evaluate_epoch(
                             )
                         torch.nn.utils.clip_grads_with_norm_(model.parameters(), grad_norm_clip_value, total_norm=grad_norm_tensor)
 
-                        if batch.gradient_multipliers is not None:  # this None by default
+                        if batch.gradient_multipliers is not None:
                             assert (
                                 training
                             ), "Gradient multipliers are only supported for training"
@@ -665,7 +659,6 @@ def train_or_evaluate_epoch(
                                 == batch.gradient_multipliers.view(-1)[i]
                                 for i in range(batch.gradient_multipliers.numel())
                             ), "we don't scale losses for now to be able to try the interaction with gradient clipping, and thus we can only support the same scaler"
-                            # todo make print to see that this is actually running
                             with torch.no_grad():
                                 for w in model.parameters():
                                     w.grad = w.grad * batch.gradient_multipliers.view(-1)[0]

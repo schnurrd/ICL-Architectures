@@ -12,7 +12,6 @@ from typing import Any, Callable
 import torch
 
 from pfns.priors.prior import Batch, PriorConfig
-from pfns.utils import normalize_by_used_features_f
 
 try:
     from tabpfn_prior import build_tabpfn_prior
@@ -108,11 +107,6 @@ class TabPFNPriorConfig(PriorConfig):
                     batch["categorical_mask"] = torch.cat(
                         [item["categorical_mask"] for item in batches], dim=0
                     )
-            
-            # Normalize by used features should like note be necessary anymore
-            #x = normalize_by_used_features_f(
-            #    batch["x"], num_features, self.max_num_features
-            #)
             
             # Extract categorical_mask if available
             categorical_mask = batch.get("categorical_mask", None)

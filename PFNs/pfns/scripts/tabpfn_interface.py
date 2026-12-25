@@ -202,7 +202,6 @@ class InferenceEngine:
             None if self.seed is None else self.seed + preprocessing_index
         )
 
-        # ToDo: It would make more sense to switch the order between the constant feature removal and the max feature subsampling.
         if X.shape[2] > max_features:
             selected = sorted(
                 rng.choice(X.shape[2], max_features, replace=False).tolist()
@@ -223,7 +222,7 @@ class InferenceEngine:
                 f"Warning: Subsampling dataset to {max_num_rows} rows for preprocessing."
             )
 
-        X = normalize_data(X, normalize_positions=eval_position)  # probably redundant
+        X = normalize_data(X, normalize_positions=eval_position)
 
         # Remove constant features
         X = X[:, 0, :]
@@ -258,7 +257,6 @@ class InferenceEngine:
                 )
                 if trans is not None:
                     X_np[:, col : col + 1] = trans
-            # X_np[~np.isfinite(X_np)] = np.nan
             X = torch.tensor(X_np).float()
 
         X = X.unsqueeze(1)
@@ -832,9 +830,7 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         """
         self.categorical_feats = () if categorical_feats is None else tuple(categorical_feats)
         if self.no_grad:
-            # Check that X and y have correct shape
-            X, y = check_X_y(X, y, ensure_all_finite=False)
-        # Store the classes seen during fit
+            X, y = check_X_y(X, y, dtype=[np.float64, np.float32], ensure_all_finite=False)
         y = self._validate_targets(y)
 
         self.X_ = X
@@ -851,7 +847,6 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
                 self.max_num_classes,
             )
 
-        # Return the classifier
         return self
 
     def predict_proba(self, X, return_logits=False):
@@ -861,12 +856,10 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         If no_grad is true in the classifier the function takes X as a numpy.ndarray. If no_grad is false X must be a
         torch tensor and is not fully checked.
         """
-        # Check is fit had been called
         check_is_fitted(self)
 
-        # Input validation
         if self.no_grad:
-            X = check_array(X, ensure_all_finite=False)
+            X = check_array(X, dtype=[np.float64, np.float32], ensure_all_finite=False)
             X_full = np.concatenate([self.X_, X], axis=0)
             X_full = torch.tensor(X_full, device=self.device).float().unsqueeze(1)
         else:

@@ -241,22 +241,6 @@ def _maybe_patch_shortconv_forward_pytorch(enabled: bool):
             y3d = y3d + residual.reshape(cache_batch, flat_len, D).float()
 
         y = y3d.to(x.dtype).reshape(B, T, D)
-        
-        # Stateless path: expand cache to match flattened batch and delegate to original forward.
-        # cache_for_real = cache.repeat_interleave(flat_len, dim=0)
-        # residual_for_real = residual if residual is not None else None
-        # y_real, cache_real = original_forward(
-        #     self,
-        #     x,
-        #     residual=residual_for_real,
-        #     mask=mask,
-        #     cache=cache_for_real,
-        #     output_final_state=output_final_state,
-        #     cu_seqlens=cu_seqlens,
-        #     chunk_indices=chunk_indices,
-        #     **kwargs,
-        # )
-        # return y_real, cache_real
         return y, cache
 
     conv_module.ShortConvolution.forward = _forward_pytorch

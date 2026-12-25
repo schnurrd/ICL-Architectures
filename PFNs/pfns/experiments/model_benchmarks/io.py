@@ -509,7 +509,7 @@ def download_results_bundle_from_wandb(
         return None
 
     reference = f"{entity}/{project}/{artifact_name}:{artifact_alias}"
-    root = Path(download_root)
+    root = Path(download_root) / artifact_name  # parallel runs must not share a folder
     root.mkdir(parents=True, exist_ok=True)
 
     try:

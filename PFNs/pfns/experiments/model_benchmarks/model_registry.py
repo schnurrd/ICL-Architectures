@@ -235,11 +235,7 @@ ORACLE_PERFORMANCE_MODELS: dict[str, dict[str, Any]] = {
         "oracle_verbose": False,
         "eval_autocast_dtype": "bf16",
     },
-    # Same oracle procedure and hyperparameters, but on the parameter-matched
-    # DeltaNet that `oracles:DeltaNet_Comb_ST` uses, so the oracle and its
-    # baseline share one checkpoint. `oracles:Oracle_Hidden_State_DeltaNet_Comb_ST`
-    # sits on the 10-layer `DeltaNet_Comb_ST` instead, which is a different model
-    # from the DeltaNet curve it is plotted against.
+    # Oracle on the same parameter-matched DeltaNet as oracles:DeltaNet_Comb_ST.
     "oracles:Oracle_Hidden_State_DeltaNet_Comb_ST_Matched": {
         "display_name": "Oracle Hidden State\n(Matched DeltaNet)",
         "wandb_run_id": "fla_models/runs/ob2m9rth",

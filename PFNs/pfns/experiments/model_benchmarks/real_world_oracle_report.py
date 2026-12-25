@@ -111,10 +111,7 @@ def find_arm_bundles(
         if results is None or results.empty or "model" not in results.columns:
             continue
 
-        # `bundle_metadata["experiment"]` is the nested experiment dict;
-        # `metadata` is the run metadata, which repeats the same keys flat. Both
-        # are read so a bundle missing either one still yields a signature
-        # instead of silently comparing empty dicts to each other.
+        # Merge both, since either can be missing in a bundle.
         experiment = {
             **dict(bundle["metadata"]),
             **dict(bundle["bundle_metadata"].get("experiment", {})),

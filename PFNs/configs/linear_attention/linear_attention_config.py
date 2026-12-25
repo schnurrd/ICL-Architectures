@@ -73,13 +73,6 @@ TRAINING_PROFILES = {
     },
 }
 
-# Model size 12.54 M
-# Training speed on different gpus:
-# -> In this model compiled is faster than non compiled 
-#    - RTX 5070   (bf16): 20it/s, 2.3GB (uncompiled), 22it/s, 2.3GB (compiled)
-#    - RTX 2080Ti (fp32): 
-#    - A5000:     (bf16):
-
 
 def _resolve_linear_attention_mode(
     sequence_mode: str,
