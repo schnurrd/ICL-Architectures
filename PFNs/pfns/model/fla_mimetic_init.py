@@ -75,11 +75,7 @@ def _set_encoder_decoder_identity_(encoder: nn.Linear, decoder: nn.Linear) -> No
 
 def _zero_gate_(module: nn.Module, *, final_bias_value: float = 0.0) -> None:
     linears = [child for child in module.modules() if isinstance(child, nn.Linear)]
-    for idx, linear in enumerate(linears):
-        _zero_linear_(
-            linear,
-            bias_value=final_bias_value if idx == len(linears) - 1 else 0.0,
-        )
+    _zero_linear_(linears[-1], bias_value=final_bias_value)
 
 
 def _neutralize_output_gate_(module: nn.Module, *, enabled_attr: str) -> None:
