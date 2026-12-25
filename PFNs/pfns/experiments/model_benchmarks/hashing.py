@@ -49,6 +49,13 @@ def single_model_hash(
         "model_identity": model_identity,
         "model_config": filtered_model_config,
     }
+    # Earlier evaluations advanced the decay step with each independent query.
+    if model_name in {
+        "DeltaNet_Comb_ST_online_inverse_eval_only",
+        "DeltaNet_with_lr_decay_online_inverse_t0_256",
+        "DeltaNet_Int_MT_with_lr_decay_online_inverse_t0_256",
+    }:
+        payload["deltanet_query_position"] = "after_context"
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()[:hash_length]

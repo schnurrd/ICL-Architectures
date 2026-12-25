@@ -62,6 +62,10 @@ def build_real_world_run_metadata(
     }
 
 
+def real_world_ensemble_settings(model_config: dict[str, Any]) -> dict[str, str]:
+    return {} if model_config.get("baseline_name") else {"ensemble_averaging": "float32"}
+
+
 def real_world_model_hash(model_name: str, model_config: dict[str, Any], experiment: dict[str, Any]) -> str:
     """Identify a run, a pinned baseline or the actual weights of a local checkpoint."""
     config = model_config.copy()
@@ -74,6 +78,7 @@ def real_world_model_hash(model_name: str, model_config: dict[str, Any], experim
             config["checkpoint_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
         config.pop("base_path", None)
         config.pop("checkpoint_name", None)
+    config.update(real_world_ensemble_settings(model_config))
     return single_model_hash(model_name=model_name, model_config=config, experiment_payload=experiment)
 
 

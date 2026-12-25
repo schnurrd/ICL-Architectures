@@ -40,6 +40,7 @@ COMPARABILITY_KEYS: tuple[str, ...] = (
     "random_state",
     "batch_size_inference",
     "n_ensemble_configurations",
+    "ensemble_averaging",
     "preprocess_transforms",
     "sample_order_permutation",
 )

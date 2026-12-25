@@ -386,7 +386,7 @@ class InferenceEngine:
                     )
 
             # Apply feature shift
-            if config.feature_shift > 0:
+            if 0 < config.feature_shift < X_processed.shape[2]:
                 X_processed = torch.cat(
                     [
                         X_processed[..., config.feature_shift :],
@@ -534,7 +534,8 @@ class InferenceEngine:
                 categorical_inds=categorical_inds,
             ).transpose(0, 1)
 
-        output = output[:, :, 0 : self.num_classes]
+        # float32 from here on: averaging the ensemble in half precision creates tied scores
+        output = output[:, :, 0 : self.num_classes].float()
 
         output = output / self.softmax_temperature
 

@@ -949,24 +949,21 @@ class FLABackbone(Backbone):
 
         cache_seq_length = self._cache_seq_length(cache_params)
 
-        def _run_parallel_chunk(chunk_x: torch.Tensor, *, chunk_start: int) -> torch.Tensor:
+        def _run_parallel_chunk(chunk_x: torch.Tensor) -> torch.Tensor:
             chunk_len = chunk_x.size(1)
             if not use_custom_recurrent or not supports_custom_recurrent:
                 expanded_cache = self._repeat_cache(cache_params, chunk_len)
             else:
                 expanded_cache = cache_params
             chunk_flat = chunk_x.contiguous().view(batch_size * chunk_len, 1, embed_dim)
-            # The stateless kernels see each chunk as one sequence per batch row, so
-            # test token i is decayed at position steps_in_cache + chunk_start + i.
+            # Every test token is predicted from the context alone, so all decay at the step after it.
             output, _ = self._run_fla(
                 chunk_flat,
                 cache_params=expanded_cache,
                 return_cache=False,
                 use_custom_recurrent=use_custom_recurrent,
                 use_custom_shortconv=use_custom_shortconv,
-                deltanet_beta_decay_start=(
-                    self._beta_decay_steps_in_cache(cache_seq_length) + chunk_start
-                ),
+                deltanet_beta_decay_start=self._beta_decay_steps_in_cache(cache_seq_length),
                 deltanet_beta_decay_tokens_per_step=1,
             )
             output = output.view(batch_size, chunk_len, embed_dim)
@@ -975,13 +972,12 @@ class FLABackbone(Backbone):
         effective_cache_chunk_size = self.cache_chunk_size
 
         if effective_cache_chunk_size is None or seq_len <= effective_cache_chunk_size:
-            return _run_parallel_chunk(test_x, chunk_start=0)
+            return _run_parallel_chunk(test_x)
 
         outputs = []
         for chunk_start in range(0, seq_len, effective_cache_chunk_size):
             chunk_end = min(chunk_start + effective_cache_chunk_size, seq_len)
-            chunk_x = test_x[:, chunk_start:chunk_end]
-            outputs.append(_run_parallel_chunk(chunk_x, chunk_start=chunk_start))
+            outputs.append(_run_parallel_chunk(test_x[:, chunk_start:chunk_end]))
         return torch.cat(outputs, dim=1)
     
     def _run_test_with_cache_naive(
@@ -1009,9 +1005,7 @@ class FLABackbone(Backbone):
                 return_cache=False,
                 use_custom_recurrent=use_custom_recurrent,
                 use_custom_shortconv=use_custom_shortconv,
-                deltanet_beta_decay_start=(
-                    self._beta_decay_steps_in_cache(cache_seq_length) + t
-                ),
+                deltanet_beta_decay_start=self._beta_decay_steps_in_cache(cache_seq_length),
                 deltanet_beta_decay_tokens_per_step=1,
             )
             output_tokens.append(output)

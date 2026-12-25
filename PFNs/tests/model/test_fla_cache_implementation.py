@@ -280,8 +280,7 @@ def test_cached_prediction_matches_a_forward_pass_per_test_token(model_type: str
     with torch.no_grad():
         for parameter in backbone.parameters():  # the recurrent part is tiny at init
             parameter.add_(0.1 * torch.randn_like(parameter))
-    # With decay, test token i uses decay step train_len + i, so only the first one is comparable.
-    train_x, test_x = _split_inputs(model_type, train_len=12, test_len=1 if kwargs else 8)
+    train_x, test_x = _split_inputs(model_type, train_len=12, test_len=8)
     inputs = [train_x.requires_grad_(), test_x.requires_grad_(), *backbone.parameters()]
     weights = torch.randn_like(test_x)
 

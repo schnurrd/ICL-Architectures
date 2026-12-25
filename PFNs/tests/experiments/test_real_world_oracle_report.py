@@ -8,6 +8,7 @@ from pfns.experiments.model_benchmarks.real_world_oracle_report import (
     ArmBundle,
     build_delta_table,
     build_split_table,
+    check_comparable,
     find_arm_bundles,
 )
 
@@ -108,3 +109,10 @@ def test_build_delta_table_pairs_within_fold(output_root):
     assert big["n_folds"] == 2
     small = deltas.set_index("dataset").loc["small"]
     assert small["delta"] == pytest.approx(0.0)  # mean of (0.01, -0.01)
+
+
+def test_warns_when_mixing_legacy_and_float32_ensembles(output_root):
+    arms = find_arm_bundles(["baseline", "oracle"], output_root=output_root)
+    assert not check_comparable(arms)
+    arms["oracle"].experiment["ensemble_averaging"] = "float32"
+    assert any("ensemble_averaging" in warning for warning in check_comparable(arms))

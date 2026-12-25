@@ -525,6 +525,15 @@ def _maybe_patch_deltanet_with_stateless_recurrent(
         q, k, v, beta = (t.float() for t in (q, k, v, beta))
         s0 = initial_state.float()
 
+        # Every query is its own one-token sequence here, so all share the step after the context.
+        beta = _apply_deltanet_beta_decay(
+            beta,
+            mode=beta_decay,
+            t0=beta_decay_t0,
+            start_position=beta_decay_start,
+            tokens_per_step=beta_decay_tokens_per_step,
+        )
+
         orig_batch = q.shape[0]
         cache_batch = s0.shape[0]
 
@@ -551,14 +560,6 @@ def _maybe_patch_deltanet_with_stateless_recurrent(
                 flatten_decode_dim=True,
                 output_dtype=dtype,
             )
-
-        beta = _apply_deltanet_beta_decay(
-            beta,
-            mode=beta_decay,
-            t0=beta_decay_t0,
-            start_position=beta_decay_start,
-            tokens_per_step=beta_decay_tokens_per_step,
-        )
 
         q = q * scale
 

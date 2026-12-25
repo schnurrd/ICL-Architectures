@@ -44,6 +44,7 @@ from pfns.experiments.model_benchmarks.workflows import (
     alias_real_world_dataframe_bundle,
     build_real_world_run_metadata,
     real_world_bundle_is_compatible,
+    real_world_ensemble_settings,
     real_world_model_hash,
     real_world_results_complete,
 )
@@ -395,6 +396,7 @@ def main() -> None:
     for model_name, model_config in models_to_compare.items():
         model_hash = real_world_model_hash(model_name, model_config, experiment)
         model_metadata = {**expected_real_metadata, "model_hash": model_hash}
+        model_metadata.update(real_world_ensemble_settings(model_config))
         model_artifact_name = make_model_artifact_name(
             base_artifact_name=wandb_cfg["artifact_name_real_eval"],
             model_name=model_name,
