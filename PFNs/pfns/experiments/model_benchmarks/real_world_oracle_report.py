@@ -30,6 +30,7 @@ from pfns.experiments.model_benchmarks.paired_stats import (
     holm_correct,
     paired_test,
 )
+from pfns.experiments.model_benchmarks.real_world_benchmarks import BENCHMARK_DATASET_COUNTS, has_complete_folds
 
 #: Experiment settings two bundles must share before their rows are comparable.
 COMPARABILITY_KEYS: tuple[str, ...] = (
@@ -82,8 +83,12 @@ def find_arm_bundles(
     *,
     output_root: str | Path,
     subdir: str = "real_world",
+    benchmark: str | None = None,
 ) -> dict[str, ArmBundle]:
-    """Newest bundle on disk for each requested model.
+    """Prefer the newest run of the requested benchmark for each model.
+
+    For the largest five datasets, a matching full TabArena run can fill gaps
+    once a dedicated run establishes the dataset names and evaluation settings.
 
     Bundles are keyed by the model column inside ``results.csv`` rather than by
     directory name, because a directory name is a sanitised model name and the
@@ -92,6 +97,7 @@ def find_arm_bundles(
     wanted = set(model_names)
     search_root = Path(output_root) / subdir
     found: dict[str, ArmBundle] = {}
+    fallbacks: list[ArmBundle] = []
     if not search_root.exists():
         return found
 
@@ -109,7 +115,7 @@ def find_arm_bundles(
             continue
 
         results = bundle["dataframes"]["results"]
-        if results is None or results.empty or "model" not in results.columns:
+        if results is None or results.empty or not {"model", "dataset"}.issubset(results.columns):
             continue
 
         # Merge both, since either can be missing in a bundle.
@@ -119,18 +125,37 @@ def find_arm_bundles(
         }
         if "random_state" not in experiment:
             continue  # legacy bundle: it predates the recorded seed and the current registry run ids
+        fallback = benchmark == "tabarena_largest_5" and experiment.get("benchmark") == "tabarena_full"
+        if benchmark is not None and experiment.get("benchmark") != benchmark and not fallback:
+            continue
         for model in wanted - set(found):
             rows = results[results["model"].astype(str) == model]
             if rows.empty:
                 continue
-            found[model] = ArmBundle(
-                model=model,
-                bundle_dir=bundle_dir,
-                results=rows.copy(),
-                experiment=experiment,
-            )
+            if benchmark == "tabarena_largest_5" and not fallback:
+                if rows["dataset"].nunique() != BENCHMARK_DATASET_COUNTS[benchmark]:
+                    continue
+                if not has_complete_folds(rows, experiment.get("n_splits", 0)):
+                    continue
+            arm = ArmBundle(model, bundle_dir, rows.copy(), experiment)
+            if fallback:
+                fallbacks.append(arm)
+            else:
+                found[model] = arm
         if wanted <= set(found):
             break
+
+    if found and fallbacks:
+        reference = found.get(ORACLE_ARM) or found.get(BASELINE_ARM) or next(iter(found.values()))
+        settings = _comparability_signature(reference.experiment)
+        datasets = reference.results["dataset"].unique()
+        folds = reference.experiment.get("n_splits", 0)
+        for arm in fallbacks:
+            if arm.model in found or _comparability_signature(arm.experiment) != settings:
+                continue
+            rows = arm.results[arm.results["dataset"].isin(datasets)]
+            if rows["dataset"].nunique() == len(datasets) and has_complete_folds(rows, folds):
+                found[arm.model] = arm
 
     return found
 

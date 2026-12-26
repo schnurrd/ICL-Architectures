@@ -5,7 +5,6 @@ import pytest
 
 from pfns.experiments.model_benchmarks.io import save_dataframe_bundle
 from pfns.experiments.model_benchmarks.real_world_oracle_report import (
-    ArmBundle,
     build_delta_table,
     build_split_table,
     check_comparable,
@@ -82,18 +81,23 @@ def output_root(tmp_path):
     return tmp_path
 
 
-def test_build_split_table_restricts_to_shared_datasets(output_root):
-    arms = find_arm_bundles(["baseline", "oracle"], output_root=output_root)
-    arms["oracle"] = ArmBundle(
-        model="oracle",
-        bundle_dir=arms["oracle"].bundle_dir,
-        results=arms["oracle"].results[arms["oracle"].results["dataset"] == "big"],
-        experiment=arms["oracle"].experiment,
+def test_largest_five_reuses_only_matching_full_runs(tmp_path):
+    largest = dict(BASE_EXPERIMENT, benchmark="tabarena_largest_5")
+    datasets = {f"d{i}": (100 + i, [0.85, 0.89]) for i in range(5)}
+    results = make_results("oracle", datasets=datasets)
+    write_bundle(tmp_path, "largest", results, largest)
+    write_bundle(tmp_path, "incomplete", results.iloc[:2], largest)
+    full = make_results("baseline", datasets={**datasets, "small": (50, [0.70, 0.72])})
+    write_bundle(tmp_path, "full", full)
+    write_bundle(tmp_path, "other_seed", full.assign(model="other"), dict(BASE_EXPERIMENT, random_state=7))
+    write_bundle(tmp_path, "partial", results.iloc[:-1].assign(model="partial"))
+
+    arms = find_arm_bundles(
+        ["oracle", "baseline", "other", "partial"], output_root=tmp_path, benchmark="tabarena_largest_5"
     )
-
+    assert set(arms) == {"oracle", "baseline"}
     table = build_split_table(arms)
-
-    assert set(table["dataset"]) == {"big"}
+    assert set(table["dataset"]) == set(datasets)
     assert set(table["model"]) == {"baseline", "oracle"}
 
 

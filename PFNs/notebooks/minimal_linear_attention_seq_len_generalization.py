@@ -515,6 +515,7 @@ def train_or_load_model(
     loaded = None if FORCE_RETRAIN else load_trained_model(
         name,
         causal_train_only=causal_train_only,
+        device=DEVICE,
     )
     if loaded is not None:
         return loaded
@@ -878,7 +879,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--models', choices=('causal', 'non_causal', 'both'), default='both')
     parser.add_argument('--force-retrain', dest='force_retrain', action='store_true')
     parser.add_argument('--no-force-retrain', dest='force_retrain', action='store_false')
-    parser.set_defaults(force_retrain=FORCE_RETRAIN)
+    parser.set_defaults(force_retrain=False)  # a new run has no checkpoints, --resume-run reuses them
     parser.add_argument('--compile-model', action='store_true')
     parser.add_argument('--resume-run', action='store_true')
     parser.add_argument(

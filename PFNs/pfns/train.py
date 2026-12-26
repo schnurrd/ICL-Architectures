@@ -613,13 +613,14 @@ def train_or_evaluate_epoch(
                             + (1.0 - GRAD_NORM_DECAY) * updated_grad_norm
                         )
                         
-                        update_importance_sampling_infos(
-                            importance_sampling_infos=importance_sampling_infos,
-                            model=model,
-                            optimizer=optimizer,
-                            loss=loss.cpu().item(),
-                            info_used_with_gradient_magnitudes=batch.info_used_with_gradient_magnitudes,
-                        )
+                        if batch.info_used_with_gradient_magnitudes is not None:
+                            update_importance_sampling_infos(
+                                importance_sampling_infos=importance_sampling_infos,
+                                model=model,
+                                optimizer=optimizer,
+                                loss=loss.cpu().item(),
+                                info_used_with_gradient_magnitudes=batch.info_used_with_gradient_magnitudes,
+                            )
 
                         grad_norm_clip_value = 1.0
                         if c.debug_spike_enabled and is_spike and not in_warmup:

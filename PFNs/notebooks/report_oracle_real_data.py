@@ -3,6 +3,7 @@
 
 Reads the newest result bundles written by
 `run_real_world_experiments.py --benchmark tabarena_largest_5`.
+Missing models can use matching folds from a full TabArena run.
 """
 
 from __future__ import annotations
@@ -59,13 +60,13 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    arms = find_arm_bundles(args.models, output_root=args.output_root)
+    arms = find_arm_bundles(args.models, output_root=args.output_root, benchmark="tabarena_largest_5")
 
     missing = [name for name in args.models if name not in arms]
     if missing:
-        print(f"No bundle found for: {', '.join(missing)}", file=sys.stderr)
+        print(f"No matching bundle found for: {', '.join(missing)}", file=sys.stderr)
     if not arms:
-        raise SystemExit(f"No real-world bundles under {args.output_root}.")
+        raise SystemExit(f"No tabarena_largest_5 bundles under {args.output_root}.")
 
     # Report order follows --models, not bundle discovery order.
     ordered = {name: arms[name] for name in args.models if name in arms}
