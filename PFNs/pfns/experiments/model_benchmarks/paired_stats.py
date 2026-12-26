@@ -1,22 +1,7 @@
 """Paired statistics shared by the benchmark analyses.
 
-Model arms are evaluated on the same fixed datasets, so comparisons between
-them are paired and use the paired Wilcoxon signed-rank test -- the same test
-the sequence-length and real-world tables use, with the same Holm correction
-for multiplicity.
-
-Two things beyond a plain significance test are needed to support the claims
-these analyses make, and each has its own function:
-
-`holm_correct`
-    Many arms times many lengths is a family of tests. Uncorrected p-values
-    would overstate the evidence.
-
-`equivalence_test`
-    "Indistinguishable from the control" is a claim of *absence*, and a
-    non-significant p-value does not establish it. TOST does, against an
-    explicit margin.
-
+Models are evaluated on the same datasets, so they are compared with the paired
+Wilcoxon signed-rank test.
 """
 
 from __future__ import annotations
@@ -25,8 +10,6 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.stats import rankdata, wilcoxon
-
-ALPHA = 0.05
 
 
 @dataclass(frozen=True)
@@ -125,78 +108,3 @@ def paired_test(
         p_value=p_value,
         rank_biserial=rank_biserial_correlation(deltas),
     )
-
-
-def holm_correct(p_values: list[float], *, alpha: float = ALPHA) -> tuple[
-    list[float], list[bool]
-]:
-    """Holm-Bonferroni step-down correction.
-
-    Returns the adjusted p-values (in the input order) and whether each is
-    rejected at ``alpha``. Adjusted values are made monotone so that a test can
-    never end up with a smaller adjusted p-value than a more significant one.
-    """
-    finite = [(i, p) for i, p in enumerate(p_values) if np.isfinite(p)]
-    adjusted = [float("nan")] * len(p_values)
-    if not finite:
-        return adjusted, [False] * len(p_values)
-
-    order = sorted(finite, key=lambda item: item[1])
-    m = len(order)
-    running = 0.0
-    for rank, (index, p) in enumerate(order):
-        scaled = min(1.0, (m - rank) * p)
-        running = max(running, scaled)
-        adjusted[index] = running
-    return adjusted, [
-        bool(np.isfinite(a) and a < alpha) for a in adjusted
-    ]
-
-
-def equivalence_test(
-    arm_values: np.ndarray,
-    control_values: np.ndarray,
-    *,
-    margin: float,
-) -> dict[str, float | bool]:
-    """TOST: are the two arms equivalent to within +/- ``margin``?
-
-    A non-significant difference only means the data failed to resolve one. To
-    assert that an arm is *the same as* the truncation ceiling -- the claim that
-    a "correction" achieved nothing beyond discarding the context -- both
-    one-sided tests have to reject, which is what this returns as
-    ``equivalent``.
-
-    Args:
-        margin: Largest difference still considered practically irrelevant, in
-            the metric's own units. Choose it before seeing the data; the
-            smallest effect the paper would care about is a defensible choice.
-    """
-    deltas = np.asarray(arm_values, dtype=float) - np.asarray(
-        control_values, dtype=float
-    )
-    if deltas.size < 2:
-        return {
-            "margin": margin,
-            "p_lower": float("nan"),
-            "p_upper": float("nan"),
-            "p_tost": float("nan"),
-            "equivalent": False,
-        }
-
-    # Wilcoxon on the shifted differences gives each one-sided test.
-    def one_sided(shifted: np.ndarray, alternative: str) -> float:
-        if np.allclose(shifted, 0.0):
-            return 1.0
-        return float(wilcoxon(shifted, alternative=alternative).pvalue)
-
-    p_lower = one_sided(deltas + margin, "greater")  # H1: delta > -margin
-    p_upper = one_sided(deltas - margin, "less")  # H1: delta <  margin
-    p_tost = max(p_lower, p_upper)
-    return {
-        "margin": float(margin),
-        "p_lower": p_lower,
-        "p_upper": p_upper,
-        "p_tost": p_tost,
-        "equivalent": bool(p_tost < ALPHA),
-    }

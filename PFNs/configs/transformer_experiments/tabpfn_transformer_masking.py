@@ -6,7 +6,11 @@ training loop with a TabPFN-v1 style transformer backbone.
 
 from __future__ import annotations
 
-from configs.config_utils import normalize_optional_none_string, resolve_prior_device
+from configs.config_utils import (
+    TABPFN_PRIOR_DEFAULTS,
+    normalize_optional_none_string,
+    resolve_prior_device,
+)
 from pfns.model.backbones import TransformerBackboneConfig
 from pfns.model.criterions import CrossEntropyConfig
 from pfns.model.encoders import EncoderConfig
@@ -17,11 +21,7 @@ from pfns.train import (
     OptimizerConfig,
     ModelConfig,
 )
-from pfns.prior_defaults import (
-    TABPFN_PRIOR_DEFAULTS,
-    build_prior_for_task,
-    resolve_training_setup_for_task,
-)
+from pfns.priors.tabpfn_prior_adapter import TabPFNPriorConfig
 
 MAX_NUM_CLASSES = int(TABPFN_PRIOR_DEFAULTS["max_num_classes"])
 MAX_NUM_FEATURES = int(TABPFN_PRIOR_DEFAULTS["max_num_features"])
@@ -33,7 +33,6 @@ def get_config(
     interleave_x_y_pairs: bool = False,
     train_mixed_precision: bool = False,
     train_mixed_precision_dtype: str = "fp16",
-    task_variant: str = "tabular_prior",
     item_attention_use_rope: bool = False,
     item_attention_rope_base: float = 128_000.0,
     item_attention_rope_pairwise_positions: bool = False,
@@ -43,12 +42,6 @@ def get_config(
     tabpfn_prior data.
     """
 
-    _, is_associative_recall = resolve_training_setup_for_task(
-        training_setup="high",
-        task_variant=task_variant,
-    )
-    assert not is_associative_recall, "Associative recall training setups are not supported in this config"
-    
     masking = normalize_optional_none_string(masking)
 
     # for backward compatibility with older config versions
@@ -76,12 +69,7 @@ def get_config(
     
     resolved_prior_device = resolve_prior_device(max_seq_len=resolved_max_seq_len)
 
-    prior = build_prior_for_task(
-        task_variant=task_variant,
-        prior_device=resolved_prior_device,
-        max_num_classes=MAX_NUM_CLASSES,
-        max_num_features=MAX_NUM_FEATURES,
-    )
+    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device=resolved_prior_device)
     
     batch_shape = BatchShapeSamplerConfig(
         batch_size=8,

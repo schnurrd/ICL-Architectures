@@ -404,7 +404,6 @@ def run_hidden_state_tracking(
     rows: list[dict[str, Any]] = []
 
     batch_generator = create_seq_len_batch_generator(
-        task_variant="tabular_prior",
         num_batches=cfg.num_repetitions,
         smallest_seqlen=cfg.smallest_seqlen,
         largest_seqlen=cfg.largest_seqlen,
@@ -412,7 +411,6 @@ def run_hidden_state_tracking(
         num_classes=cfg.num_classes,
         number_of_test_samples=cfg.num_test_samples,
         default_device=device,
-        task_kwargs={},
     )
     for rep, (base_batch, _) in enumerate(tqdm(batch_generator, total=cfg.num_repetitions, desc="Hidden-state tracking")):
         categorical_inds = categorical_mask_to_inds(base_batch.categorical_mask)

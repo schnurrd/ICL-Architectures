@@ -281,8 +281,6 @@ def evaluate_models_over_seqlens(
     progress_desc: str = "Overall progress",
     data_generation_seed: int | None = None,
     subsample_dataset_size: int | None = None,
-    task_variant: str = "tabular_prior",
-    task_kwargs: dict[str, Any] | None = None,
     precomputed_batches: list[tuple[Any, float]] | None = None,
 ) -> dict[str, Any]:
     """Run sequence-length evaluation for all models and return nested result tables."""
@@ -306,15 +304,9 @@ def evaluate_models_over_seqlens(
     elif autocast_models is None:
         autocast_models = {}
     warmup_iters = 3 if use_warmup_iters else 0
-    resolved_task_kwargs = dict(task_kwargs or {})
 
     if data_generation_seed is not None and precomputed_batches is None:
         _set_data_generation_seed(int(data_generation_seed))
-        if task_variant == "associative_recall":
-            resolved_task_kwargs.setdefault(
-                "data_generation_seed",
-                int(data_generation_seed),
-            )
 
     tables = BenchmarkTables.create(list(models))
     smallest_seqlen, largest_seqlen = min(seqlen_list), max(seqlen_list)
@@ -327,7 +319,6 @@ def evaluate_models_over_seqlens(
         batch_generator = precomputed_batches
     else:
         batch_generator = create_seq_len_batch_generator(
-            task_variant=task_variant,
             num_batches=number_of_repetitions,
             smallest_seqlen=smallest_seqlen,
             largest_seqlen=largest_seqlen,
@@ -335,7 +326,6 @@ def evaluate_models_over_seqlens(
             num_classes=num_classes,
             number_of_test_samples=number_of_test_samples,
             default_device=resolved_device,
-            task_kwargs=resolved_task_kwargs,
         )
 
     for rep, (base_batch, data_gen_ms) in enumerate(
@@ -431,12 +421,8 @@ def evaluate_models_over_seqlens(
             if subsample_dataset_size is not None
             else None
         ),
-        "task_variant": task_variant,
-        "task_kwargs": resolved_task_kwargs,
         "precomputed_batches": bool(precomputed_batches is not None),
     }
-    if resolved_task_kwargs.get("only_numerical_features", False):
-        metadata["only_numerical_features"] = True
 
     return {
         "schema_version": SCHEMA_VERSION,

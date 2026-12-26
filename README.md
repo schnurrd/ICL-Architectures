@@ -139,8 +139,9 @@ This repo builds on:
 
 - [PFNs](https://github.com/SamuelGabriel/PFNs) (Apache 2.0) for the core training pipeline and priors. Used as the starting repository.
 - [TabPFN-v1-prior](https://github.com/automl/tabpfn-v1-prior) (Apache 2.0) for the TabPFN v1 prior implementation.
+- [Flash Linear Attention](https://github.com/fla-org/flash-linear-attention) (MIT) for the GLA, DeltaNet and Mamba-2 backbones.
 
-## Similar relevant repositories
+## Related repositories
 
 - [TabPFN](https://github.com/PriorLabs/TabPFN) the TabPFN model and prior implementation.
 - [TFM-Playground](https://github.com/automl/TFM-Playground) (Apache 2.0) open source playground containing nanoTabPFN with more diverse prior support.

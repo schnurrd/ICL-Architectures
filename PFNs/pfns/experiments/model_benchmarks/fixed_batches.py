@@ -35,10 +35,7 @@ def resolve_fixed_batches(
     output_root: str | Path,
     default_device: str,
     wandb: dict[str, Any],
-    task_variant: str = "tabular_prior",
-    task_kwargs: dict[str, Any] | None = None,
 ) -> list[Any]:
-    resolved_task_kwargs = dict(task_kwargs or {})
     generation_seed = experiment.get(
         "data_generation_seed", None
     )
@@ -48,8 +45,9 @@ def resolve_fixed_batches(
         experiment_payload={
             "experiment": experiment,
             "generation_seed": generation_seed,
-            "task_variant": task_variant,
-            "task_kwargs": resolved_task_kwargs,
+            # Fixed values, kept so that the hash still matches the saved batches.
+            "task_variant": "tabular_prior",
+            "task_kwargs": {},
         }
     )
     bundle_dir = (
@@ -85,7 +83,6 @@ def resolve_fixed_batches(
         _set_data_generation_seed(generation_seed)
     batches = list(
         create_seq_len_batch_generator(
-            task_variant=task_variant,
             num_batches=experiment["num_repetitions"],
             smallest_seqlen=min(experiment["seqlen_list"]),
             largest_seqlen=max(experiment["seqlen_list"]),
@@ -93,7 +90,6 @@ def resolve_fixed_batches(
             num_classes=experiment["num_classes"],
             number_of_test_samples=experiment["num_test_samples"],
             default_device=default_device,
-            task_kwargs=resolved_task_kwargs,
         )
     )
     save_seq_len_batches(batches, bundle_dir)
@@ -116,8 +112,6 @@ def resolve_fixed_batches(
             metadata={
                 "experiment": experiment,
                 "generation_seed": generation_seed,
-                "task_variant": task_variant,
-                "task_kwargs": resolved_task_kwargs,
                 "experiment_hash": experiment_hash,
                 "bundle_type": "fixed_seq_len_batches",
             },

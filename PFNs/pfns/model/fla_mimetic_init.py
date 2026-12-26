@@ -211,7 +211,7 @@ def apply_mimetic_fla_init(
             # sets g_proj bias to ~1.278 and zeros weights, so swish(g_proj(x)) ~ 1 at init => open gate
             if neutralize_gla_output_gate:
                 _neutralize_output_gate_(module, enabled_attr="use_output_gate")
-            # Zero the recurrent gate to and add a large positive bias to make it open at init. exp(logsigmoid(6)) ~ 0.9975
+            # Open the recurrent gate at init: exp(logsigmoid(6)) ~ 0.9975
             _zero_gate_(module.gk_proj, final_bias_value=_MIMETIC_OPEN_GATE_BIAS)
         else:
             # GatedDeltaNet recipe: gate-only mode neutralizes only gating paths;

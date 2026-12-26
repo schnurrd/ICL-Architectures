@@ -2,7 +2,7 @@
 Wilcoxon/Holm and critical-difference style plotting utilities.
 
 Inspired by: https://github.com/hfawaz/cd-diagram (GPL-3.0).
-This module is an original PFNs implementation.
+This module is an independent implementation.
 """
 
 from __future__ import annotations

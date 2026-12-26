@@ -8,17 +8,12 @@ from __future__ import annotations
 import torch
 
 from configs.config_utils import (
+    TABPFN_PRIOR_DEFAULTS,
     TRAINING_PROFILES,
     normalize_optional_none_string,
     resolve_batch_size_stages,
     resolve_eval_pos_split_pct,
     resolve_prior_device,
-)
-from pfns.prior_defaults import (
-    ASSOCIATIVE_RECALL_SETTINGS,
-    TABPFN_PRIOR_DEFAULTS,
-    build_prior_for_task,
-    resolve_training_setup_for_task,
 )
 from pfns.priors.tabpfn_prior_adapter import TabPFNPriorConfig
 from pfns.model.backbones import TwoAxisBackboneConfig
@@ -62,7 +57,6 @@ def get_config(
     nlayers: int | None = None,
     nhead: int | None = None,
     features_per_group: int | None = None,
-    task_variant: str = "tabular_prior",
     # Training
     training_setup: str = "high",
     batch_size: int | None = None,
@@ -89,10 +83,6 @@ def get_config(
             f"got {sequence_mode!r}."
         )
     training_setup = training_setup.strip().lower()
-    training_setup, is_associative_recall = resolve_training_setup_for_task(
-        training_setup=training_setup,
-        task_variant=task_variant,
-    )
     if training_setup not in TRAINING_PROFILES:
         raise ValueError(
             f"Unknown training_setup {training_setup!r}. Available: {sorted(TRAINING_PROFILES)}"
@@ -113,7 +103,7 @@ def get_config(
     resolved_aggregate_k = (
         int(aggregate_k_gradients)
         if aggregate_k_gradients is not None
-        else 1 if is_associative_recall else GLOBAL_AGGREGATE_K_GRADIENTS
+        else GLOBAL_AGGREGATE_K_GRADIENTS
     )
     resolved_batch_size = batch_size or DEFAULT_BATCH_SIZE
 
@@ -121,24 +111,15 @@ def get_config(
     train_mixed_precision_dtype = GLOBAL_TRAIN_MIXED_PRECISION_DTYPE
 
     resolved_prior_device = resolve_prior_device(max_seq_len=resolved_max_seq_len)
-    prior = build_prior_for_task(
-        task_variant=task_variant,
-        prior_device=resolved_prior_device,
-        max_num_classes=MAX_NUM_CLASSES,
-        max_num_features=MAX_NUM_FEATURES,
-    )
-    if not use_categorical_features and isinstance(prior, TabPFNPriorConfig):
+    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device=resolved_prior_device)
+    if not use_categorical_features:
         prior = TabPFNPriorConfig(
             **{**prior.__dict__, "return_categorical_mask": False}
         )
 
     batch_shape = BatchShapeSamplerConfig(
         batch_size=resolved_batch_size,
-        min_single_eval_pos=(
-            ASSOCIATIVE_RECALL_SETTINGS["min_single_eval_pos"]
-            if is_associative_recall
-            else 64
-        ),
+        min_single_eval_pos=64,
         max_seq_len=resolved_max_seq_len,
         batch_size_stages=resolved_batch_size_stages,
         dynamic_batch_size_compensate_grad_accumulation=bool(
@@ -218,16 +199,10 @@ def get_config(
         f"two_axis_{sequence_mode}_{training_setup}_{extras_str}"
         f"_config_{config_index}_matched"
     )
-    if is_associative_recall:
-        wandb_name += "_ar"
 
     wandb_config = WandbConfig(
         entity=None,  # default W&B entity of the logged-in user, or WANDB_ENTITY
-        project=(
-            ASSOCIATIVE_RECALL_SETTINGS["wandb_project"]
-            if is_associative_recall
-            else "fla_models"
-        ),
+        project="fla_models",
         name=wandb_name,
         tags=[
             "matched_high_config",

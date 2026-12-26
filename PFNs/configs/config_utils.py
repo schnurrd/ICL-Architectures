@@ -47,9 +47,18 @@ def resolve_prior_device(
     return "cpu"
 
 
+TABPFN_PRIOR_DEFAULTS = {
+    "prior_type": "mlp",
+    "max_num_classes": 10,
+    "max_num_features": 20,
+    "flexible": True,
+    "differentiable": True,
+    "return_categorical_mask": True,
+    "nan_handling": True,
+}
+
 TRAINING_PROFILES = {
     "debug": {"lr": 6.0e-5, "steps_per_epoch": 10, "epochs": 200},
     "low": {"lr": 6.0e-5, "steps_per_epoch": 1000, "epochs": 200},
     "high": {"lr": 3.0e-5, "steps_per_epoch": 4000, "epochs": 200},
-    "ar": {"lr": 3.0e-5, "steps_per_epoch": 500, "epochs": 200},
 }

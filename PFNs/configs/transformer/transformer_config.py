@@ -8,16 +8,12 @@ from __future__ import annotations
 import torch
 
 from configs.config_utils import (
+    TABPFN_PRIOR_DEFAULTS,
     resolve_batch_size_stages,
     resolve_eval_pos_split_pct,
     resolve_prior_device,
 )
-from pfns.prior_defaults import (
-    ASSOCIATIVE_RECALL_SETTINGS,
-    TABPFN_PRIOR_DEFAULTS,
-    build_prior_for_task,
-    resolve_training_setup_for_task,
-)
+from pfns.priors.tabpfn_prior_adapter import TabPFNPriorConfig
 from pfns.model.backbones import TransformerBackboneConfig
 from pfns.model.criterions import CrossEntropyConfig
 from pfns.model.encoders import EncoderConfig
@@ -114,20 +110,6 @@ TRAINING_PROFILES = {
         "features_per_group": MAX_NUM_FEATURES,
         "wandb_suffix": "_very_high",
     },
-    "ar": {
-        **BASE_PROFILE,
-        "nlayers": 15,
-        "emsize": 320,
-        "nhid": 320 * 2,
-        "lr": 3.0e-5,
-        "steps_per_epoch": 500,
-        "epochs": 200,
-        "warmup_epochs": 10,
-        "aggregate_k_gradients": 1,
-        "attention_between_features": False,
-        "features_per_group": MAX_NUM_FEATURES,
-        "wandb_suffix": "_ar",
-    },
 }
 
 def get_config(
@@ -139,7 +121,6 @@ def get_config(
     dynamic_batch_size_compensate_grad_accumulation: bool = False,
     eval_pos_split_pct: float | tuple[float, float] | list[float] | None = None,
     seq_len_stages: list[tuple[int | float | str, ...]] | tuple[tuple[int | float | str, ...], ...] | None = None,
-    task_variant: str = "tabular_prior",
     interleave_x_y_pairs: bool = False,
     item_attention_use_rope: bool = False,
     item_attention_rope_base: float = 128_000.0,
@@ -151,10 +132,6 @@ def get_config(
     """
 
     training_setup = training_setup.strip().lower()
-    training_setup, is_associative_recall = resolve_training_setup_for_task(
-        training_setup=training_setup,
-        task_variant=task_variant,
-    )
     if training_setup not in TRAINING_PROFILES:
         raise ValueError(
             f"Unknown training_setup {training_setup!r}. "
@@ -184,20 +161,11 @@ def get_config(
 
     resolved_prior_device = resolve_prior_device(max_seq_len=resolved_max_seq_len)
 
-    prior = build_prior_for_task(
-        task_variant=task_variant,
-        prior_device=resolved_prior_device,
-        max_num_classes=MAX_NUM_CLASSES,
-        max_num_features=MAX_NUM_FEATURES,
-    )
+    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device=resolved_prior_device)
 
     batch_shape = BatchShapeSamplerConfig(
         batch_size=resolved_batch_size,
-        min_single_eval_pos=(
-            ASSOCIATIVE_RECALL_SETTINGS["min_single_eval_pos"]
-            if is_associative_recall
-            else 64
-        ),
+        min_single_eval_pos=64,
         max_seq_len=resolved_max_seq_len,
         batch_size_stages=resolved_batch_size_stages,
         dynamic_batch_size_compensate_grad_accumulation=resolved_dynamic_batch_size_compensate_grad_accumulation,
@@ -260,16 +228,10 @@ def get_config(
         wandb_name += "_item_rope"
         if item_attention_rope_pairwise_positions:
             wandb_name += "_pairwise"
-    if is_associative_recall:
-        wandb_name += "_ar"
 
     wandb_config = WandbConfig(
         entity=None,  # default W&B entity of the logged-in user, or WANDB_ENTITY
-        project=(
-            ASSOCIATIVE_RECALL_SETTINGS["wandb_project"]
-            if is_associative_recall
-            else "tabpfn_transformer"
-        ),
+        project="tabpfn_transformer",
         name=wandb_name,
         tags=["matched_high_config"],
         mode="online",

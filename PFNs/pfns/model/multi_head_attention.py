@@ -29,10 +29,9 @@ MAX_SDPA_BATCH_SIZE = 65535
 class MultiHeadAttention(torch.nn.Module):
     """
     An implementation of multi-head attention, heavily relying on the pytorch
-    implementation of multi-head attention, but with some modeifications, namely:
+    implementation of multi-head attention, but with some modifications, namely:
         - simple multiquery attention for the test set
         - support caching
-        - flash attention implementation from the flash_attn library, if installed
         - memory saving, by sequentially working off the sequences (seq. in batch dim.)
     """
     _input_size: int

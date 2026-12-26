@@ -8,6 +8,7 @@ from __future__ import annotations
 import torch
 
 from configs.config_utils import (
+    TABPFN_PRIOR_DEFAULTS,
     TRAINING_PROFILES,
     normalize_optional_none_string,
     resolve_batch_size_stages,
@@ -15,12 +16,6 @@ from configs.config_utils import (
     resolve_prior_device,
 )
 from pfns.model.fla_mimetic_init import MimeticInitMode
-from pfns.prior_defaults import (
-    ASSOCIATIVE_RECALL_SETTINGS,
-    TABPFN_PRIOR_DEFAULTS,
-    build_prior_for_task,
-    resolve_training_setup_for_task,
-)
 from pfns.priors.tabpfn_prior_adapter import TabPFNPriorConfig
 from pfns.model.backbones import FLABackboneConfig
 from pfns.model.mode_normalization import (
@@ -177,7 +172,6 @@ def get_config(
     deltanet_beta_decay: str = "none",
     deltanet_beta_decay_t0: int = 1000,
     deltanet_beta_decay_tokens_per_step: int = 1,
-    task_variant: str = "tabular_prior",
     # Training
     training_setup: str = "high",
     batch_size: int | None = None,
@@ -207,11 +201,6 @@ def get_config(
     model_type = _normalize_model_type(model_type)
     sequence_mode = resolve_sequence_mode(sequence_mode)
     training_setup = training_setup.strip().lower()
-    training_setup, is_associative_recall = resolve_training_setup_for_task(
-        training_setup=training_setup,
-        task_variant=task_variant,
-    )
-
     if model_type not in MODEL_SETTINGS:
         raise ValueError(
             f"Unknown model_type {model_type!r}. Available: {sorted(MODEL_SETTINGS)}"
@@ -241,7 +230,7 @@ def get_config(
     resolved_aggregate_k = (
         int(aggregate_k_gradients)
         if aggregate_k_gradients is not None
-        else 1 if is_associative_recall else GLOBAL_AGGREGATE_K_GRADIENTS
+        else GLOBAL_AGGREGATE_K_GRADIENTS
     )
     resolved_batch_size = batch_size or DEFAULT_BATCH_SIZE
 
@@ -256,13 +245,8 @@ def get_config(
         )
     resolved_prior_device = resolve_prior_device(max_seq_len=resolved_max_seq_len)
 
-    prior = build_prior_for_task(
-        task_variant=task_variant,
-        prior_device=resolved_prior_device,
-        max_num_classes=MAX_NUM_CLASSES,
-        max_num_features=MAX_NUM_FEATURES,
-    )
-    if not use_categorical_features and isinstance(prior, TabPFNPriorConfig):
+    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device=resolved_prior_device)
+    if not use_categorical_features:
         prior = TabPFNPriorConfig(
             **{
                 **prior.__dict__,
@@ -272,11 +256,7 @@ def get_config(
 
     batch_shape = BatchShapeSamplerConfig(
         batch_size=resolved_batch_size,
-        min_single_eval_pos=(
-            ASSOCIATIVE_RECALL_SETTINGS["min_single_eval_pos"]
-            if is_associative_recall
-            else 64
-        ),
+        min_single_eval_pos=64,
         max_seq_len=resolved_max_seq_len,
         batch_size_stages=resolved_batch_size_stages,
         dynamic_batch_size_compensate_grad_accumulation=resolved_dynamic_batch_size_compensate_grad_accumulation,
@@ -433,8 +413,6 @@ def get_config(
     wandb_name = (
         f"{model_type}_{sequence_mode}_{training_setup}_{extras_str}_config_{config_index}_matched"
     )
-    if is_associative_recall:
-        wandb_name += "_ar"
     wandb_tags = [
         "matched_high_config",
         f"model_{model_type}",
@@ -447,11 +425,7 @@ def get_config(
         wandb_tags.append(f"deltanet_beta_decay_{resolved_deltanet_beta_decay}")
     wandb_config = WandbConfig(
         entity=None,  # default W&B entity of the logged-in user, or WANDB_ENTITY
-        project=(
-            ASSOCIATIVE_RECALL_SETTINGS["wandb_project"]
-            if is_associative_recall
-            else "fla_models"
-        ),
+        project="fla_models",
         name=wandb_name,
         tags=wandb_tags,
         mode="online",

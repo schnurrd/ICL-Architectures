@@ -8,11 +8,11 @@ from pfns.model.criterions import CrossEntropyConfig
 from pfns.model.model_config import ModelConfig
 from pfns.optimizer import OptimizerConfig
 from pfns.priors.data_loading import StandardDataLoader
-from pfns.priors.prior import AdhocPriorConfig
+from pfns.priors.tabpfn_prior_adapter import TabPFNPriorConfig
 from pfns.train import MainConfig, load_config, save_checkpoint, train
 
 CONFIG = MainConfig(
-    priors=[AdhocPriorConfig(prior_names="associative_recall")],
+    priors=[TabPFNPriorConfig()],
     optimizer=OptimizerConfig(optimizer="adamw", lr=0.001),
     model=ModelConfig(criterion=CrossEntropyConfig(num_classes=10), emsize=8, nhid=16, nlayers=1, nhead=2),
     batch_shape_sampler=BatchShapeSamplerConfig(batch_size=2, max_seq_len=8, min_single_eval_pos=3, max_num_features=2),

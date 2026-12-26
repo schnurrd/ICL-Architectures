@@ -660,7 +660,7 @@ def _override_loaded_model_config(
 
 
 class TabPFNClassifier(ClassifierMixin, BaseEstimator):
-    """Refactored TabPFN Classifier with separated preprocessing and model."""
+    """sklearn-style classifier for trained checkpoints, with preprocessing and ensembling."""
 
     models_in_memory = {}
     name = "OurModel"

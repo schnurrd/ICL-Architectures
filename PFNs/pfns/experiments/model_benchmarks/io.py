@@ -20,7 +20,6 @@ from pfns.run_logger import (
     latest_model_artifact,
     wandb_checkpoint_path,
 )
-from pfns.experiments.model_benchmarks.benchmark_batch_generators import BenchmarkBatch
 
 from .analysis import long_df_to_nested_metric_table, nested_metric_table_to_long_df
 from .constants import SCHEMA_VERSION
@@ -260,7 +259,7 @@ def save_results_bundle(
 
 
 def save_seq_len_batches(
-    batches: list[Any],
+    batches: list[tuple[Batch, float]],
     bundle_dir: str | Path,
 ) -> Path:
     """Persist a fixed seq-len batch set for later reuse."""
@@ -270,7 +269,7 @@ def save_seq_len_batches(
         "format": "seq_len_batches_v1",
         "batches": [
             {
-                "batch_type": "benchmark_batch" if isinstance(batch, BenchmarkBatch) else "batch",
+                "batch_type": "batch",
                 "batch": {field.name: getattr(batch, field.name) for field in fields(batch)},
                 "data_gen_ms": float(data_gen_ms),
             }
@@ -287,7 +286,7 @@ def save_seq_len_batches(
 
 def load_seq_len_batches(
     bundle_dir: str | Path,
-) -> list[Any]:
+) -> list[tuple[Batch, float]]:
     """Load a fixed seq-len batch set."""
     batch_file = Path(bundle_dir) / SEQ_LEN_BATCHES_FILE
     loaded = torch.load(batch_file, map_location="cpu")
@@ -295,15 +294,11 @@ def load_seq_len_batches(
     if isinstance(loaded, dict) and loaded.get("format") == "seq_len_batches_v1":
         batches = []
         for item in loaded["batches"]:
-            if item["batch_type"] == "benchmark_batch":
-                batch_cls = BenchmarkBatch
-            elif item["batch_type"] == "batch":
-                batch_cls = Batch
-            else:
+            if item["batch_type"] not in ("batch", "benchmark_batch"):
                 raise ValueError(
                     f"Unsupported serialized batch type {item['batch_type']!r} in {batch_file}."
                 )
-            batches.append((batch_cls(**item["batch"]), float(item["data_gen_ms"])))
+            batches.append((Batch(**item["batch"]), float(item["data_gen_ms"])))
         return batches
 
     raise ValueError(

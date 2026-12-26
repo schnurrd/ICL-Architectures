@@ -80,7 +80,7 @@ class TabPFNPriorConfig(PriorConfig):
             
             # if -100 in y resample batch
             i = 1
-            while -100 in batch["y"]: # might be to harsh, maybe only resample if all are -100
+            while -100 in batch["y"]: # might be too harsh, maybe only resample if all are -100
                 batch = next(batch_iterator)
                 if i >= 2:
                     print("Warning: Resampling batch due to -100 in y failed multiple times.")

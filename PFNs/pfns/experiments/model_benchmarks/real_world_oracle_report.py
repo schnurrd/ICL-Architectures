@@ -6,12 +6,9 @@ states have been optimised directly on the in-context set. This module does the
 same comparison on real data, and reuses the newest existing real-world bundles
 for the non-causal reference models instead of rerunning them.
 
-Bundles are matched on the experiment keys that decide whether two runs are
-comparable. ``benchmark`` is deliberately not one of them: it only selects
-*which* datasets a run covered, and the tables here restrict to the datasets
-every arm has in common anyway. Everything else -- fold count, ensemble size,
-preprocessing, sample caps -- must agree, or rows from different bundles would
-not be measuring the same thing.
+Bundles are only comparable if they share the settings in COMPARABILITY_KEYS. The
+benchmark is not one of them, because the tables only use datasets that all models
+have in common.
 """
 
 from __future__ import annotations
@@ -26,11 +23,9 @@ from pfns.experiments.model_benchmarks.io import (
     REAL_WORLD_REQUIRED_FILES,
     load_dataframe_bundle,
 )
-from pfns.experiments.model_benchmarks.paired_stats import (
-    holm_correct,
-    paired_test,
-)
+from pfns.experiments.model_benchmarks.paired_stats import paired_test
 from pfns.experiments.model_benchmarks.real_world_benchmarks import BENCHMARK_DATASET_COUNTS, has_complete_folds
+from pfns.experiments.model_benchmarks.wilcoxon_cd_diagram import holm_adjust_p_values
 
 #: Experiment settings two bundles must share before their rows are comparable.
 COMPARABILITY_KEYS: tuple[str, ...] = (
@@ -305,9 +300,8 @@ def arm_vs_arm_stats(
     frame = pd.DataFrame(records)
     if frame.empty:
         return frame
-    adjusted, rejected = holm_correct(frame["p_value"].tolist())
-    frame["p_holm"] = adjusted
-    frame["significant"] = rejected
+    frame["p_holm"] = holm_adjust_p_values(frame["p_value"])
+    frame["significant"] = frame["p_holm"] < 0.05
     return frame
 
 

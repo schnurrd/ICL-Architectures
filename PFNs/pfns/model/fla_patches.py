@@ -658,7 +658,7 @@ def _maybe_patch_gated_deltanet_with_stateless_recurrent(
             if g is not None:
                 g = g.reshape(cache_batch, flat_len, *g.shape[2:])
 
-        # Use FLA's l2norm to match the original kernel's normalization and don't fail tests
+        # Use FLA's l2norm to match the original kernel's normalization.
         if use_qk_l2norm_in_kernel:
             q = l2norm(q)
             if not final_state_readout:
