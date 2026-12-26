@@ -5,36 +5,6 @@ from torch import nn
 from fla.modules import RMSNorm
 
 
-def build_activation(activation: str) -> nn.Module:
-    """Return the requested pointwise activation."""
-    if activation == "gelu":
-        return nn.GELU()
-    if activation == "relu":
-        return nn.ReLU()
-    if activation in {"swish", "silu"}:
-        return nn.SiLU()
-    raise ValueError(f"Unsupported activation: {activation}")
-
-
-def build_mlp(
-    d_model: int,
-    dim_feedforward: int | None,
-    dropout: float,
-    activation: str,
-) -> nn.Sequential:
-    """Build MLP(x) = Dropout(W2 Dropout(act(W1 x)))."""
-    if dim_feedforward is None:
-        dim_feedforward = 4 * d_model
-    act = build_activation(activation)
-    return nn.Sequential(
-        nn.Linear(d_model, dim_feedforward),
-        act,
-        nn.Dropout(dropout),
-        nn.Linear(dim_feedforward, d_model),
-        nn.Dropout(dropout),
-    )
-
-
 def build_norm(
     d_model: int,
     *,

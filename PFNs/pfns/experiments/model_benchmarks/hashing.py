@@ -49,6 +49,4 @@ def single_model_hash(
         "model_identity": model_identity,
         "model_config": filtered_model_config,
     }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-    ).hexdigest()[:hash_length]
+    return experiment_payload_hash(experiment_payload=payload, hash_length=hash_length)

@@ -63,9 +63,7 @@ from pfns.model.bidirectional_fla import (  # noqa: E402
 )
 from pfns.model.fla_cache_utils import (
     copy_cache as _copy_fla_cache,
-    copy_state as _copy_fla_state,
     repeat_cache as _repeat_fla_cache,
-    repeat_state as _repeat_fla_state,
     shallow_copy as _shallow_copy_fla,
 )
 
@@ -606,55 +604,8 @@ class FLABackbone(Backbone):
         return _get_fla_layers(self.fla)
 
     @staticmethod
-    def _summarize_cache(cache_params: tp.Any) -> str:
-        tensor_count = 0
-        total_elems = 0
-        total_bytes = 0
-        max_tensor = ("", 0, 0)
-
-        def _walk(obj: tp.Any, prefix: str) -> None:
-            nonlocal tensor_count, total_elems, total_bytes, max_tensor
-            if torch.is_tensor(obj):
-                tensor_count += 1
-                elems = obj.numel()
-                bytes_ = obj.element_size() * elems
-                total_elems += elems
-                total_bytes += bytes_
-                if bytes_ > max_tensor[2]:
-                    max_tensor = (prefix, elems, bytes_)
-                return
-            if isinstance(obj, dict):
-                for key, value in obj.items():
-                    _walk(value, f"{prefix}.{key}" if prefix else str(key))
-                return
-            if isinstance(obj, (list, tuple)):
-                for idx, value in enumerate(obj):
-                    _walk(value, f"{prefix}[{idx}]")
-                return
-            if hasattr(obj, "__dict__"):
-                for key, value in obj.__dict__.items():
-                    _walk(value, f"{prefix}.{key}" if prefix else key)
-
-        _walk(cache_params, "cache")
-        mb = total_bytes / (1024 ** 2)
-        max_name, max_elems, max_bytes = max_tensor
-        max_mb = max_bytes / (1024 ** 2)
-        return (
-            f"cache tensors={tensor_count}, total={mb:.2f}MB, "
-            f"largest={max_name} ({max_elems} elems, {max_mb:.2f}MB)"
-        )
-
-    @staticmethod
     def _shallow_copy(obj: tp.Any) -> tp.Any:
         return _shallow_copy_fla(obj)
-
-    @staticmethod
-    def _repeat_state(state: dict[str, tp.Any], repeat: int, *, dim: int) -> dict[str, tp.Any]:
-        return _repeat_fla_state(state, repeat, dim=dim)
-
-    @staticmethod
-    def _copy_state(state: dict[str, tp.Any]) -> dict[str, tp.Any]:
-        return _copy_fla_state(state)
 
     @staticmethod
     def _repeat_cache(cache_params: tp.Any, repeat: int) -> tp.Any:
@@ -1282,12 +1233,6 @@ class LinearAttentionBackbone(Backbone):
         )
         if self.recompute_every_n_layers is not None and self.recompute_every_n_layers <= 0:
             raise ValueError("recompute_every_n_layers must be >= 1")
-
-    @staticmethod
-    def _pack_recurrent_state(state: dict[str, torch.Tensor]) -> torch.Tensor:
-        if state.get("k_sum") is None:
-            return state["kv_state"]
-        return torch.cat([state["kv_state"], state["k_sum"].unsqueeze(-1)], dim=-1)
 
     @staticmethod
     def _unpack_recurrent_state(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:

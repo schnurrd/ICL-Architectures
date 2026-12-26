@@ -1,5 +1,4 @@
 import importlib
-import json
 import typing as tp
 from collections.abc import Sequence
 from dataclasses import fields, is_dataclass
@@ -85,16 +84,8 @@ class BaseConfig:
         out_dict["__config_type__"] = f"{module_name}:{class_name}"
         return out_dict
 
-    def to_json(self):
-        return json.dumps(self.to_dict(), indent=4)
-
     def to_yaml(self):
         return yaml.dump(self.to_dict())
-
-    @classmethod
-    def from_json(cls, json_str: str):
-        data = json.loads(json_str)
-        return cls.from_dict(data)
 
     @classmethod
     def from_yaml(cls, yaml_str: str):

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-import time
 from typing import Any, Mapping
 
 import torch
@@ -289,22 +288,8 @@ class OracleHiddenStateBaseline(nn.Module):
             if train_len < 1:
                 raise ValueError("Training sequence length must be >= 1 after train/validation split.")
 
-            fit_start_time = time.perf_counter()
-            timing_ms: dict[str, float] = {
-                "prep": 0.0,
-                "batch": 0.0,
-                "state_build": 0.0,
-                "forward_loss": 0.0,
-                "backward": 0.0,
-                "optim_step": 0.0,
-                "eval": 0.0,
-            }
-            prep_start = time.perf_counter()
-
             query_batch_size = min(self.optimization_config.query_batch_size, train_len)
-
             steps_per_epoch = math.ceil(train_len / query_batch_size)
-            timing_ms["prep"] += (time.perf_counter() - prep_start) * 1000.0
             common_kwargs = {
                 "style": style,
                 "y_style": y_style,
@@ -343,7 +328,6 @@ class OracleHiddenStateBaseline(nn.Module):
             best_loss = val_loss()
             best_states = [state.detach().clone() for state in recurrent_states]
             evals_without_improvement = 0
-            processed_tokens = 0
             if self.optimization_config.verbose:
                 initial_states = [state.detach().clone() for state in recurrent_states]
                 initial_state_norms = [
@@ -359,19 +343,13 @@ class OracleHiddenStateBaseline(nn.Module):
                 epoch_train_loss_weight = 0
                 permutation = torch.randperm(train_len, device=x.device, generator=optimize_generator)
                 for batch_idx in range(steps_per_epoch):
-                    batch_start = time.perf_counter()
                     start = batch_idx * query_batch_size
                     stop = min(start + query_batch_size, train_len)
                     query_indices = permutation[start:stop]
                     query_x = train_x.index_select(1, query_indices)
                     query_y = train_y.index_select(1, query_indices)
-                    timing_ms["batch"] += (time.perf_counter() - batch_start) * 1000.0
 
-                    state_build_start = time.perf_counter()
                     step_state = candidate_state()
-                    timing_ms["state_build"] += (time.perf_counter() - state_build_start) * 1000.0
-
-                    forward_start = time.perf_counter()
                     with torch.enable_grad():
                         loss = self._training_loss(
                             backbone_state=step_state,
@@ -381,26 +359,17 @@ class OracleHiddenStateBaseline(nn.Module):
                         )
                     if not loss.requires_grad:
                         raise RuntimeError("Oracle hidden-state optimization produced a detached loss")
-                    timing_ms["forward_loss"] += (time.perf_counter() - forward_start) * 1000.0
 
                     optimizer.zero_grad(set_to_none=True)
-
-                    backward_start = time.perf_counter()
                     loss.backward()
-                    timing_ms["backward"] += (time.perf_counter() - backward_start) * 1000.0
-
-                    step_start = time.perf_counter()
                     optimizer.step()
-                    timing_ms["optim_step"] += (time.perf_counter() - step_start) * 1000.0
-                    processed_tokens += int(query_y.shape[1])
+
                     batch_weight = int(query_y.shape[1])
                     epoch_train_loss_total += float(loss.item()) * batch_weight
                     epoch_train_loss_weight += batch_weight
 
-                eval_start = time.perf_counter()
                 current_train_loss = epoch_train_loss_total / max(1, epoch_train_loss_weight)
                 full_loss = val_loss()
-                timing_ms["eval"] += (time.perf_counter() - eval_start) * 1000.0
                 log_message = (
                     f"epoch={epoch_idx} train_loss={current_train_loss:.6f} "
                     f"{selection_name}_loss={full_loss:.6f} "
@@ -432,12 +401,6 @@ class OracleHiddenStateBaseline(nn.Module):
                 if evals_without_improvement >= self.optimization_config.patience:
                     break
 
-            total_fit_ms = (time.perf_counter() - fit_start_time) * 1000.0
-            processed_tokens = max(1, processed_tokens)
-            tokens_per_sec = processed_tokens / max(1e-9, total_fit_ms / 1000.0)
-            tracked_total_ms = sum(timing_ms.values())
-            def _pct(name: str) -> float:
-                return 100.0 * timing_ms[name] / tracked_total_ms if tracked_total_ms > 0 else 0.0
             optimized_state = self._candidate_state(
                 backbone_state=backbone_state,
                 cache_params=cache_params,

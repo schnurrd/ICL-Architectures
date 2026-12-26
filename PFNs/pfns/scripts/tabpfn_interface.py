@@ -689,13 +689,7 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         deltanet_beta_decay_t0: int | None = None,
     ):
         """
-        Initializes the classifier and loads the model.
-        Depending on the arguments, the model is either loaded from memory, from a file, or downloaded from the
-        repository if no model is found.
-
-        Can also be used to compute gradients with respect to the inputs X_train and X_test. Therefore no_grad has to be
-        set to False and no_preprocessing_mode must be True. Furthermore, X_train and X_test need to be given as
-        torch.Tensors and their requires_grad parameter must be set to True.
+        Load a local checkpoint or specify wandb_run_id to fetch one from W&B.
 
         :param device: If the model should run on cuda or cpu.
         :param base_path: Directory containing the local checkpoint.
@@ -704,17 +698,16 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
                of that run and at least as new. Omitting base_path selects the per-run checkpoint cache.
         :param N_ensemble_configurations: The number of ensemble configurations used for the prediction. Thereby the
                accuracy, but also the running time, increases with this number.
-        :param no_preprocess_mode: Specifies whether preprocessing is to be performed.
+        :param no_preprocess_mode: Set to True to skip preprocessing transforms.
         :param multiclass_decoder: If set to permutation, randomly shifts the classes for each ensemble configuration.
         :param feature_shift_decoder: If set to true shifts the features for each ensemble configuration according to a
                random permutation.
         :param sample_order_permutation: If set to true permutes the training sample order for each ensemble configuration.
-        :param only_inference: Indicates if the model should be loaded to only restore inference capabilities or also
-               training capabilities. Note that the training capabilities are currently not being fully restored.
+        :param only_inference: Retained for compatibility. Has no effect on model loading.
         :param seed: Seed that is used for the prediction. Allows for a deterministic behavior of the predictions.
         :param batch_size_inference: Limits the batch dimension. A single dataset has batch size one.
-        :param no_grad: If set to false, allows for the computation of gradients with respect to X_train and X_test.
-               For this to correctly function no_preprocessing_mode must be set to true.
+        :param no_grad: For input gradients, set no_grad=False and no_preprocess_mode=True
+               and pass X_train and X_test as tensors with requires_grad=True.
         :param subsample_dataset_size: If set to an integer and the number of samples in the dataset exceeds this number, a subsample of the data is taken.
         :param preprocess_transforms: List of preprocessing transforms to consider during inference.
         :param fla_cache_chunk_size: If set and the model uses an FLA backbone, chunk size for cache-backed inference.

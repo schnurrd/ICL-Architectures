@@ -147,66 +147,6 @@ def evaluate_model(
     return results
 
 
-def compare_models(
-    models: List,
-    model_names: List[str],
-    X: np.ndarray,
-    y: np.ndarray,
-    n_splits: int = 5,
-    categorical_feats: list[int] | tuple[int, ...] | None = None,
-    verbose: bool = True,
-) -> pd.DataFrame:
-    """Compare multiple models on a single dataset (returns per-split rows)."""
-    if len(models) != len(model_names):
-        raise ValueError("models and model_names must have the same length.")
-
-    X_np = np.asarray(X, dtype=np.float32)
-    y_np = np.asarray(y, dtype=np.int64)
-    shared_splits = _build_stratified_splits(
-        X_np,
-        y_np,
-        n_splits=n_splits,
-        random_state=42,
-    )
-
-    results: list[dict[str, Any]] = []
-    for model, name in zip(models, model_names):
-        if verbose:
-            print(f"Evaluating {name}...")
-        split_results = evaluate_model(
-            model,
-            X_np,
-            y_np,
-            n_splits=n_splits,
-            categorical_feats=categorical_feats,
-            splits=shared_splits,
-            verbose=verbose,
-        )
-        for row in split_results:
-            row.update({"model": name})
-        results.extend(split_results)
-
-        mean_acc = float(np.mean([r["accuracy"] for r in split_results])) if split_results else float("nan")
-        if verbose:
-            print(f"  Mean accuracy over splits: {mean_acc:.4f}")
-
-    df = pd.DataFrame(results)
-    desired_cols = [
-        "model",
-        "dataset",
-        "split",
-        "dataset_num_rows",
-        "accuracy",
-        "roc_auc",
-        "log_loss",
-        "ece",
-        "fit_time",
-        "predict_time",
-    ]
-    cols = [c for c in desired_cols if c in df.columns] + [c for c in df.columns if c not in desired_cols]
-    return df[cols]
-
-
 def evaluate_on_openml(
     models: List,
     model_names: List[str],

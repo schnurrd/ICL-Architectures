@@ -72,25 +72,6 @@ class Metrics:
 
 
 @torch.no_grad()
-def compute_update_ratio(
-    model: torch.nn.Module,
-    optimizer: torch.optim.Optimizer,
-    current_grad_norm: float,
-    eps: float = 1e-5,
-) -> float:
-    lr = optimizer.param_groups[0]["lr"]
-
-    update_norm = lr * current_grad_norm
-    param_norm_sq = torch.tensor(0.0, device=next(model.parameters()).device)
-
-    for param in model.parameters():
-        if param.grad is not None:
-            param_norm_sq += param.pow(2).sum()
-
-    param_norm = param_norm_sq.sqrt().item()
-    return update_norm / (param_norm + eps)
-
-@torch.no_grad()
 def update_importance_sampling_infos(
     importance_sampling_infos: list,
     model: torch.nn.Module,
@@ -270,7 +251,6 @@ def compute_losses(
     losses = einops.rearrange(losses, "(b t) s -> b s t", t=n_targets_per_input)
     losses = losses.mean(-1)
     return losses
-
 
 
 def resolve_autocast_dtype(device: str, dtype_spec: str | None) -> torch.dtype:

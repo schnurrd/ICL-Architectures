@@ -290,13 +290,6 @@ class LinearAttention(nn.Module):
             return x
         raise RuntimeError(f"Unsupported qk_norm: {self.qk_norm!r}.")
 
-    def _apply_qk_norm(
-        self,
-        q: torch.Tensor,
-        k: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        return self._apply_qk_norm_to_tensor(q), self._apply_qk_norm_to_tensor(k)
-
     def _project_qkv(
         self,
         x: torch.Tensor,

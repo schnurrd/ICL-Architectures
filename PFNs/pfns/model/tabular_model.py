@@ -970,33 +970,6 @@ class TabularModel(nn.Module):
         for layer in self.transformer_layers.layers:
             layer.empty_trainset_representation_cache()
 
-    def reset_save_peak_mem_factor(self, factor: int | None = None) -> None:
-        """Sets the save_peak_mem_factor for all layers.
-
-        This factor controls how much memory is saved during the forward pass
-        in inference mode.
-
-        Setting this factor > 1 will cause the model to save more memory during
-        the forward pass in inference mode.
-
-        A value of 8 is good for a 4x larger width in the fully-connected layers.
-        and yields a situation were we need around
-        `2*num_features*num_items*emsize*2` bytes of memory
-
-        for a forward pass (using mixed precision).
-
-        WARNING: It should only be used with post-norm.
-
-        Args:
-            factor: The save_peak_mem_factor to set. Recommended value is 8.
-        """
-        for layer in self.transformer_layers.layers:
-            assert hasattr(
-                layer,
-                "save_peak_mem_factor",
-            ), "Layer does not have save_peak_mem_factor"
-            layer.save_peak_mem_factor = factor  # type: ignore
-
 
 ### Utility functions
 
