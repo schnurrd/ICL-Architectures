@@ -440,11 +440,12 @@ def main():
         base_path = os.path.dirname(config.train_state_dict_save_path)
         checkpoint_name = os.path.basename(config.train_state_dict_save_path)
         eval_device = args.device or get_default_device()
+        max_features = config.batch_shape_sampler.max_num_features
 
         print(
             "\nStarting automatic evaluation on OpenCC benchmark with TabPFN only "
             "(n_splits=5, batch_size_inference=32, preprocess_transforms=['none','power'], "
-            "max_features=20, max_samples=1000, max_classes=10)..."
+            f"max_features={max_features}, max_samples=1000, max_classes=10)..."
         )
 
         results = run_evaluation(
@@ -456,7 +457,7 @@ def main():
             device=eval_device,
             benchmark="opencc",
             max_samples=1000,
-            max_features=20,
+            max_features=max_features,
             max_classes=10,
             n_splits=5,
             n_jobs=4,

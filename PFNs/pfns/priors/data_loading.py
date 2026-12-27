@@ -1,3 +1,4 @@
+import inspect
 import os
 import random
 
@@ -45,6 +46,7 @@ class _BatchedIterableDataset(IterableDataset[Batch]):
     ) -> None:
         super().__init__()
         self.get_batch_method = get_batch_method
+        self.pass_batch_index = "batch_index" in inspect.signature(get_batch_method).parameters
         self.num_steps = num_steps
         self.batch_shape_sampler_function = batch_shape_sampler_function
         self.kwargs = get_batch_kwargs
@@ -65,6 +67,8 @@ class _BatchedIterableDataset(IterableDataset[Batch]):
 
             # Prepare kwargs for the actual batch fetching method
             kwargs = batch_shape.as_get_batch_kwargs()
+            if self.pass_batch_index:
+                kwargs["batch_index"] = (self.epoch_count - 1) * self.num_steps + step
             kwargs.update(self.kwargs)
 
             b = self.get_batch_method(**kwargs)

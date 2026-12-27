@@ -13,6 +13,7 @@ Keyword arguments of `get_config` are set from the training CLI with repeatable
 - `linear_attention/linear_attention_config.py`: the local linear-attention implementation,
   including the layer-local ridge state.
 - `two_axis/two_axis_config.py`: TabPFN-v2-style two-axis processing.
+- `tabicl_prior/tabicl_prior_config.py`: training on the [TabICLv2 prior](#tabiclv2-prior).
 - `transformer_experiments/tabpfn_transformer_masking.py`: transformer attention-masking variants
   (see [masking_doc.md](transformer_experiments/masking_doc.md)).
 
@@ -25,6 +26,21 @@ For `fla_config.py`, set `model_type` to `linear_attn` (Linear Causal), `gla` (L
 - For both Delta-FS models, add `final_state_readout=True`.
 - For every decay variant, add `deltanet_beta_decay=online_inverse` and `deltanet_beta_decay_t0=256`.
 - For Delta + Decay (Int-MT), also add `sequence_mode=Int_MT`, `use_short_conv=True` and `deltanet_beta_decay_tokens_per_step=2`.
+
+## TabICLv2 prior
+
+Generate 6.4 million datasets once for all models (about 640 GB and 400 CPU core hours). Rerun the first command to resume generation.
+
+```bash
+python PFNs/pfns/run_prior_generation_cli.py --output-dir exp_outputs/tabicl_prior
+
+python PFNs/pfns/run_training_cli.py PFNs/configs/tabicl_prior/tabicl_prior_config.py \
+    --config-arg model=delta_fs_decay
+```
+
+See [tabicl_prior_config.py](tabicl_prior/tabicl_prior_config.py) for available models. Use `--config-arg data_dir=<folder>` to specify a different data directory.
+
+Training can start during generation. All models read the same datasets in the same order.
 
 ## Curriculum learning parameters
 
