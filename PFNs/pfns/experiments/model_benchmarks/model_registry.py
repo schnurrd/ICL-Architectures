@@ -275,7 +275,7 @@ MIMETIC_INITIALIZATION_MODELS: dict[str, dict[str, Any]] = {
     },
     "mimetic:GLA_Comb_ST_mimetic_gate_only": {
         "display_name": "GLA with Mimetic",
-        "wandb_run_id": "fla_models/runs/l9lcdj1f",
+        "wandb_run_id": "icl_arch/fla_models/9hn88ln5",
     },
 }
 
