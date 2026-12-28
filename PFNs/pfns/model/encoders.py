@@ -25,10 +25,8 @@ def get_linear_y_encoder(emsize):
     return SequentialEncoder(
         NanHandlingEncoderStep(),
         LinearInputEncoderStep(
-            num_features=2,  # 2 for the value and the nan indicator
+            num_features=1,
             emsize=emsize,
-            out_keys=("output",),
-            in_keys=("main", "nan_indicators"),
         ),
     )
 
@@ -83,7 +81,7 @@ class EncoderConfig(base_config.BaseConfig):
             )
             
         if self.nan_handling:
-            encoder_sequence.append(NanHandlingEncoderStep(keep_nans=False, out_keys=("main",)))
+            encoder_sequence.append(NanHandlingEncoderStep())
         
         if self.train_normalization:
             encoder_sequence.append(
@@ -521,26 +519,19 @@ class OrdinalEncoderStep(SeqEncStep):
 class NanHandlingEncoderStep(SeqEncStep):
     """Encoder step to handle NaN and infinite values in the input."""
 
-    nan_indicator = -2.0
-    inf_indicator = 2.0
-    neg_inf_indicator = 4.0
-
     def __init__(
         self,
-        keep_nans: bool = True,
         in_keys: tuple[str, ...] = ("main",),
-        out_keys: tuple[str, ...] = ("main", "nan_indicators"),
+        out_keys: tuple[str, ...] = ("main",),
     ):
         """Initialize the NanHandlingEncoderStep.
 
         Args:
-            keep_nans: Whether to keep NaN values as separate indicators. Defaults to True.
             in_keys: The keys of the input tensors. Must be a single key.
             out_keys: The keys to assign the output tensors to.
         """
         assert len(in_keys) == 1, "NanHandlingEncoderStep expects a single input key"
         super().__init__(in_keys, out_keys)
-        self.keep_nans = keep_nans
         self.register_buffer("feature_means_", torch.tensor([]), persistent=False)
 
     def _fit(self, x: torch.Tensor, single_eval_pos: int, **kwargs: Any) -> None:
@@ -561,7 +552,7 @@ class NanHandlingEncoderStep(SeqEncStep):
         self,
         x: torch.Tensor,
         **kwargs: Any,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor]:
         """Replace NaN and infinite values in the input tensor.
 
         Args:
@@ -569,28 +560,13 @@ class NanHandlingEncoderStep(SeqEncStep):
             **kwargs: Additional keyword arguments (unused).
 
         Returns:
-            A tuple containing the transformed tensor and optionally the NaN indicators.
+            A tuple containing the transformed tensor.
         """
-        nans_indicator = None
-        if self.keep_nans:
-            # TODO: There is a bug here: The values arriving here are already mapped to nan if they were inf before
-            nans_indicator = (
-                torch.isnan(x) * NanHandlingEncoderStep.nan_indicator
-                + torch.logical_and(torch.isinf(x), torch.sign(x) == 1)
-                * NanHandlingEncoderStep.inf_indicator
-                + torch.logical_and(torch.isinf(x), torch.sign(x) == -1)
-                * NanHandlingEncoderStep.neg_inf_indicator
-            ).to(x.dtype)
-
         nan_mask = torch.logical_or(torch.isnan(x), torch.isinf(x))
         # replace nans with the mean of the corresponding feature
         x = x.clone()  # clone to avoid inplace operations
         x[nan_mask] = self.feature_means_.unsqueeze(0).expand_as(x)[nan_mask]
-        
-        if not self.keep_nans:
-            return (x,)
-
-        return x, nans_indicator
+        return (x,)
 
 
 class VariableNumFeaturesEncoderStep(SeqEncStep):

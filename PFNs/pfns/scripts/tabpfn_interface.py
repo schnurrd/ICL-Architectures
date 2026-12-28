@@ -864,6 +864,8 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
                     "X contains NaNs and the gradient implementation is not designed to handle NaNs."
                 )
 
+        X_full[X_full.isinf()] = torch.nan  # one inf would wipe out the whole column
+
         y_full = np.concatenate([self.y_, np.full(shape=X.shape[0], fill_value=np.nan)], axis=0)
         y_full = torch.tensor(y_full, device=self.device).float().unsqueeze(1)
 
