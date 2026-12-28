@@ -14,7 +14,6 @@ from configs.config_utils import (
     normalize_optional_none_string,
     resolve_batch_size_stages,
     resolve_eval_pos_split_pct,
-    resolve_prior_device,
 )
 from pfns.priors.tabpfn_prior_adapter import TabPFNPriorConfig
 from pfns.model.backbones import LinearAttentionBackboneConfig
@@ -200,9 +199,7 @@ def get_config(
         else profile["aggregate_k_gradients"]
     )
 
-    resolved_prior_device = resolve_prior_device(max_seq_len=resolved_max_seq_len)
-
-    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device=resolved_prior_device)
+    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device="cpu")
     if not use_categorical_features:
         prior = TabPFNPriorConfig(
             **{
@@ -340,7 +337,7 @@ def get_config(
         scheduler="cosine_decay",
         progress_bar=True,
         wandb=wandb_config,
-        num_workers=8 if resolved_prior_device == "cpu" else 0,
+        num_workers=8,
         aggregate_k_gradients=resolved_aggregate_k,
         validation_period=10,
         test_steps_per_epoch=500

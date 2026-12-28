@@ -387,9 +387,6 @@ def main():
             train_state_dict_save_path=checkpoint_path,
             train_state_dict_load_path=checkpoint_path,
         )
-        if config.wandb and not config.wandb.dir:
-            config = _update_wandb(config, dir=path)
-        
         os.makedirs(path, exist_ok=True)
         print(f"Checkpoint path: {checkpoint_path}")
 

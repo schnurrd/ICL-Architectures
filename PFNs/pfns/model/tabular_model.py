@@ -100,7 +100,7 @@ class TabularModel(nn.Module):
 
         Args:
             transformer_layers: Pre-built backbone module (REQUIRED).
-                This should be a Backbone instance (e.g., TransformerBackbone, MambaBackbone)
+                This should be a Backbone instance (e.g., TransformerBackbone, FLABackbone)
                 created via BackboneConfig.create_backbone().
                 The backbone processes embedded sequences through its forward() method.
             encoder:

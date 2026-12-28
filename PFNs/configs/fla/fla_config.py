@@ -13,13 +13,11 @@ from configs.config_utils import (
     normalize_optional_none_string,
     resolve_batch_size_stages,
     resolve_eval_pos_split_pct,
-    resolve_prior_device,
 )
 from pfns.model.fla_mimetic_init import MimeticInitMode
 from pfns.priors.tabpfn_prior_adapter import TabPFNPriorConfig
 from pfns.model.backbones import FLABackboneConfig
 from pfns.model.mode_normalization import (
-    CANONICAL_SEQUENCE_MODES,
     resolve_sequence_mode,
 )
 from pfns.model.criterions import CrossEntropyConfig
@@ -42,7 +40,6 @@ GLOBAL_TRAIN_MIXED_PRECISION_DTYPE = "bf16" if GLOBAL_TRAIN_MIXED_PRECISION else
 GLOBAL_AGGREGATE_K_GRADIENTS = 2
 MAX_NUM_CLASSES = int(TABPFN_PRIOR_DEFAULTS["max_num_classes"])
 MAX_NUM_FEATURES = int(TABPFN_PRIOR_DEFAULTS["max_num_features"])
-SUPPORTED_SEQUENCE_MODES = CANONICAL_SEQUENCE_MODES
 
 MODEL_SETTINGS = {
     # GLA Config: https://github.com/fla-org/flash-linear-attention/blob/3cf180339b8a1cbad823f553541cd531d18670ea/fla/models/gla/configuration_gla.py#L12
@@ -78,7 +75,6 @@ MODEL_SETTINGS = {
             "norm_eps": 1e-6, # default 1e-5
             "vocab_size": 1, # dummy value, not used default 32000
             "use_cache": True,
-            "cache_chunk_size": 16,  
         },
     },
     # DeltaNet Config: https://github.com/fla-org/flash-linear-attention/blob/3cf180339b8a1cbad823f553541cd531d18670ea/fla/models/delta_net/configuration_delta_net.py#L7
@@ -243,9 +239,7 @@ def get_config(
         print(
             f"Enabling mixed precision with {train_mixed_precision_dtype} training for model_type {model_type!r}"
         )
-    resolved_prior_device = resolve_prior_device(max_seq_len=resolved_max_seq_len)
-
-    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device=resolved_prior_device)
+    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device="cpu")
     if not use_categorical_features:
         prior = TabPFNPriorConfig(
             **{
@@ -446,7 +440,7 @@ def get_config(
         scheduler="cosine_decay",
         progress_bar=True,
         wandb=wandb_config,
-        num_workers=8 if resolved_prior_device == "cpu" else 0,
+        num_workers=8,
         aggregate_k_gradients=resolved_aggregate_k,
         validation_period=10,
         test_steps_per_epoch=500

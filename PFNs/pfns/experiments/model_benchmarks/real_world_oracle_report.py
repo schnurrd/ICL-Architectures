@@ -366,7 +366,7 @@ def format_report(
     )
     if not comparison.empty:
         lines.append("")
-        lines.append(f"Every arm against the causal DeltaNet baseline ({metric})")
+        lines.append(f"Every arm against the causal DeltaNet baseline, paired over folds ({metric})")
         lines.append("-" * 78)
         display = comparison.assign(arm=[labels.get(a, a) for a in comparison["arm"]])
         lines.append(

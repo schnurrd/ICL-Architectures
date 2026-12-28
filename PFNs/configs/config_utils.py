@@ -39,14 +39,6 @@ def resolve_batch_size_stages(
     ]
 
 
-def resolve_prior_device(
-    *,
-    max_seq_len: int,
-    cuda_seq_len_threshold: int = 2000,
-) -> str:
-    return "cpu"
-
-
 TABPFN_PRIOR_DEFAULTS = {
     "prior_type": "mlp",
     "max_num_classes": 10,

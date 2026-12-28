@@ -9,7 +9,6 @@ from __future__ import annotations
 from configs.config_utils import (
     TABPFN_PRIOR_DEFAULTS,
     normalize_optional_none_string,
-    resolve_prior_device,
 )
 from pfns.model.backbones import TransformerBackboneConfig
 from pfns.model.criterions import CrossEntropyConfig
@@ -67,9 +66,7 @@ def get_config(
 
     resolved_max_seq_len = int(max_seq_len) if max_seq_len is not None else 1000
     
-    resolved_prior_device = resolve_prior_device(max_seq_len=resolved_max_seq_len)
-
-    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device=resolved_prior_device)
+    prior = TabPFNPriorConfig(**TABPFN_PRIOR_DEFAULTS, device="cpu")
     
     batch_shape = BatchShapeSamplerConfig(
         batch_size=8,
@@ -156,6 +153,6 @@ def get_config(
         scheduler="cosine_decay",
         progress_bar=True,
         wandb=wandb_config,
-        num_workers=8 if resolved_prior_device == "cpu" else 0,
+        num_workers=8,
         aggregate_k_gradients=2,
     )

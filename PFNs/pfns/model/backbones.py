@@ -44,7 +44,6 @@ from pfns.model.linear_attention import (
     init_linear_attention_weights_like_fla,
 )
 from pfns.model.mode_normalization import (
-    CANONICAL_SEQUENCE_MODES,
     resolve_sequence_mode,
 )
 
@@ -78,7 +77,6 @@ FLA_MODEL_REGISTRY = {
     "linear_attn": (LinearAttentionConfig, LinearAttentionModel),
 }
 
-FLA_SEQUENCE_MODES = set(CANONICAL_SEQUENCE_MODES)
 FLA_SPLIT_SEQUENCE_MODES = {"Comb_ST", "Int_ST"}
 FINAL_STATE_READOUT_FLA_MODELS = {
     "linear_attn",
