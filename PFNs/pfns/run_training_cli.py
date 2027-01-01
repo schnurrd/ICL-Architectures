@@ -4,6 +4,7 @@ Command-line interface for training PFNs models.
 """
 
 import argparse
+import glob
 import importlib.util
 import inspect
 import os
@@ -19,7 +20,7 @@ from pfns.run_evaluation_cli import (
     compute_per_dataset_stats,
 )
 from pfns.utils import find_project_root, get_default_device
-from pfns.run_logger import WandbConfig, create_run_manager, download_model_from_wandb
+from pfns.run_logger import WandbConfig, create_run_manager, download_model_from_wandb, is_valid_checkpoint
 import wandb
 
 REPO_ROOT = find_project_root(__file__)
@@ -328,11 +329,16 @@ def main():
             )
         run_id = normalized_run_path.rstrip("/").split("/")[-1]
 
-        checkpoint_path = download_model_from_wandb(
-            normalized_run_path,
-            destination_path=os.path.join(args.checkpoint_save_load_prefix, run_id, "checkpoint.pt"),
+        prefix = Path(args.checkpoint_save_load_prefix)
+        default = prefix / run_id / "checkpoint.pt"
+        candidates = [default, *prefix.glob(f"*_{glob.escape(run_id)}/checkpoint.pt")]
+        local = max(
+            (path for path in candidates if path.is_file() and is_valid_checkpoint(path, run_id)),
+            key=lambda path: path.stat().st_mtime_ns,
+            default=default,
         )
-        
+        checkpoint_path = download_model_from_wandb(normalized_run_path, destination_path=str(local))
+
         config = pfns.train.load_config(checkpoint_path)
         # overwrite save/load path to local path to avoid backwards compatibility issues
         config = _update_config(config, 

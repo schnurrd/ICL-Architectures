@@ -17,7 +17,7 @@ from sklearn.preprocessing import (
 )
 from sklearn.utils import column_or_1d
 from sklearn.utils.multiclass import check_classification_targets
-from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
+from sklearn.utils.validation import check_is_fitted, validate_data
 
 from pfns.model.backbones import FLABackbone
 from pfns.utils import (
@@ -223,7 +223,7 @@ class InferenceEngine:
         # Remove constant features
         X = X[:, 0, :]
         sel = [
-            len(torch.unique(X[0 : y.shape[0], col])) > 1 for col in range(X.shape[1])
+            len(torch.unique(col[~col.isnan()])) > 1 for col in X[: y.shape[0]].T
         ]
         X = X[:, sel]
         active_indices = [idx for idx, keep in zip(active_indices, sel) if keep]
@@ -820,7 +820,12 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         """
         self.categorical_feats = () if categorical_feats is None else tuple(categorical_feats)
         if self.no_grad:
-            X, y = check_X_y(X, y, dtype=[np.float64, np.float32], ensure_all_finite=False)
+            X, y = validate_data(self, X, y, dtype=[np.float64, np.float32], ensure_all_finite=False)
+        if any(
+            not isinstance(idx, (int, np.integer)) or isinstance(idx, bool) or not 0 <= idx < X.shape[1]
+            for idx in self.categorical_feats
+        ):
+            raise ValueError("categorical_feats must contain column indices.")
         y = self._validate_targets(y)
 
         self.X_ = X
@@ -849,7 +854,7 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         check_is_fitted(self)
 
         if self.no_grad:
-            X = check_array(X, dtype=[np.float64, np.float32], ensure_all_finite=False)
+            X = validate_data(self, X, reset=False, dtype=[np.float64, np.float32], ensure_all_finite=False)
             X_full = np.concatenate([self.X_, X], axis=0)
             X_full = torch.tensor(X_full, device=self.device).float().unsqueeze(1)
         else:
